@@ -1,577 +1,614 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Poshi</title>
-<meta name="claude:search" content="Poshi is a falling-pair puzzle game. Match four or more same-colored blobs and build chains for points. Playable with keyboard or touch buttons.">
-<style>
-:root{--bg:#f4f4f6;--ink:#222230;--well:#232330;--btn:#fff;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17171d;--ink:#ececf2;--well:#08080c;--btn:#26262f;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#17171d;--ink:#ececf2;--well:#08080c;--btn:#26262f;color-scheme:dark}
-*{box-sizing:inherit;margin:0;-webkit-tap-highlight-color:transparent}
-body{background:var(--bg);color:var(--ink);font:700 14px ui-rounded,"Nunito",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px}
-main{display:flex;gap:8px;align-items:flex-start}
-#board{display:block;outline:1px solid #fff;width:min(34vh,300px,100vw - 236px);height:auto;aspect-ratio:1/2;touch-action:none;background:var(--well)}
-.frame{padding:4px;background:var(--well)}
-aside{width:88px;display:flex;flex-direction:column;gap:8px}
-#next{width:88px}
-b{display:block;font-size:20px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-button{border-radius:0;font:inherit;color:var(--ink);background:var(--btn);border:2px solid var(--ink);padding:8px;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
-select{font:inherit;width:100%;color:var(--ink);background:var(--btn);border:2px solid var(--ink);border-radius:0;padding:4px}
-/* Touch controls: only on devices whose main pointer is a finger */
-#pad,#undo{display:none}
-@media (pointer:coarse){
-#undo{display:block}
-#pad{display:grid;grid-template-columns:repeat(5,1fr);grid-template-areas:". . . soft hard" "left right . ccw cw";column-gap:1.3%;row-gap:12px;width:min(520px,100% - 20px);position:fixed;left:0;right:0;margin:0 auto;bottom:calc(10px + env(safe-area-inset-bottom,0px))}
-/* Keep the game clear of the pinned buttons */
-:root{--pad:calc(min(100vw - 20px,520px)*.39 + 12px)}
-body{padding-bottom:calc(var(--pad) + 20px)}
-#board{width:max(110px,min(34vh,300px,100vw - 236px,(100dvh - var(--pad) - 48px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))/2))}
-}
-#pad button{aspect-ratio:1;min-width:0;padding:0;background:#365264;border:2px solid #666;touch-action:none;-webkit-touch-callout:none}
-#pad svg{display:block;width:100%;height:100%;fill:none;stroke:#000;stroke-width:10;pointer-events:none}
-#pad .tip{fill:#000;stroke-width:3}
-[data-a="left"]{grid-area:left}
-[data-a="right"]{grid-area:right}
-[data-a="soft"]{grid-area:soft}
-[data-a="hard"]{grid-area:hard}
-[data-a="ccw"]{grid-area:ccw}
-[data-a="cw"]{grid-area:cw}
-p{max-width:360px;text-align:center;font-weight:500}
-dialog{border-radius:0;margin:auto;background:var(--bg);color:var(--ink);border:2px solid var(--ink);padding:16px;width:min(320px,92vw)}
-dialog::backdrop{background:#0008}
-#binds{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin:12px 0}
-</style>
-</head>
-<body>
-<main>
-<aside>
-<button id="pause">Pause</button>
-<button id="restart">New game</button>
-<button id="fall" aria-pressed="true">Gravity: on</button>
-<button id="scale" aria-pressed="true">Speed up: on</button>
-<button id="settings">Keybinds</button>
-<button id="undo">Undo</button>
-</aside>
-<div class="frame"><canvas id="board" width="240" height="480" aria-label="Game board"></canvas></div>
-<aside>
-<canvas id="next" width="96" height="140" aria-label="Next pairs"></canvas>
-<div>Score<b id="score">0</b></div>
-<div>Best<b id="best">0</b></div>
-<div>Max chain<b id="chain">0</b></div>
-<div>Garbage sent<b id="garbage">0</b></div>
-<label>Colors<select id="colors"><option>3</option><option selected>4</option><option>5</option></select></label>
-</aside>
-</main>
-<div id="pad">
-<button data-a="left" aria-label="Move left"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M61 26 37 50l24 24"/></svg></button>
-<button data-a="right" aria-label="Move right"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M39 26 63 50 39 74"/></svg></button>
-<button data-a="soft" aria-label="Soft drop"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 21v48M26 47l24 24 24-24"/></svg></button>
-<button data-a="hard" aria-label="Hard drop"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 21v39M32 45l18 18 18-18M22 72h56"/></svg></button>
-<button data-a="ccw" aria-label="Rotate left"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M45 75c13 0 22-11 22-24S57 30 45 30"/><path class="tip" d="M31 30 48 19v22z"/></svg></button>
-<button data-a="cw" aria-label="Rotate right"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M55 75c-13 0-22-11-22-24s10-21 22-21"/><path class="tip" d="M69 30 52 19v22z"/></svg></button>
-</div>
-<dialog id="dlg" aria-label="Keybinds">
-<h2>Keybinds</h2>
-<div id="binds"></div>
-<p id="hint" aria-live="polite"></p>
-<button id="defaults">Reset to defaults</button>
-<button id="done">Done</button>
-</dialog>
-<script>
-const $=id=>document.getElementById(id),cv=$('board'),g=cv.getContext('2d'),nx=$('next').getContext('2d');
-const W=6,H=14,S=40,COL=['#ff5470','#3ddc84','#4aa8ff','#ffd23f','#b56bff'];
-const DIR=[[0,-1],[1,0],[0,1],[-1,0]];
-const CHAIN=[0,8,16,32,64,96,128,160,192,224,256,288,320,352,384,416,448,480,512];
-const CBONUS=[0,0,3,6,12,24];
-let past=[],cur,fallOn=true,grid,p,queue,bag,score,best=0,maxChain,sent,carry,state,timer,made,chain,popping,paused,flip,resets,pendingAC,banner,bannerT=0,nColors;
-try{best=+localStorage.getItem('poshiBest')||0}catch(e){}
 
-function color(){
-  // First three pairs use at most 3 colors
-  if(made++<6)return Math.random()*3|0;
-  if(!bag.length){for(let i=0;i<nColors*16;i++)bag.push(i%nColors);
-    for(let i=bag.length-1;i;i--){const j=Math.random()*(i+1)|0;[bag[i],bag[j]]=[bag[j],bag[i]]}}
-  return bag.pop();
-}
-const pair=()=>[color(),color()];
-function reset(){
-  nColors=+$('colors').value;
-  grid=Array.from({length:H},()=>Array(W).fill(null));
-  clearPhysics();beams=[];
-  bag=[];made=0;queue=[pair(),pair()];
-  past=[];score=maxChain=sent=carry=0;pendingAC=false;paused=false;banner='';bannerT=0;
-  $('pause').textContent='Pause';
-  spawn();
-}
-function spawn(){
-  if(grid[2][2]!==null){state='over';return}
-  const c=queue.shift();queue.push(pair());
-  // Remember everything as this pair appears, for undo
-  cur=JSON.stringify({grid,queue,bag,made,c,score,maxChain,sent,carry,pendingAC});
-  place(c);
-}
-// Blobs still falling: cell index -> rows left to travel and speed
-let drop=new Map();
-const off=(x,y)=>drop.get(y*W+x)?.d||0;
-// Rotation animation: how far the drawing still lags behind the real pair
-let spin=null;
-function lag(){
-  if(!spin)return{a:0,x:0,y:0,on:false};
-  const u=Math.min(1,(performance.now()-spin.at)/spin.ms),k=(1+Math.cos(Math.PI*u))/2; // sine in-out
-  return{a:spin.a*k,x:spin.x*k,y:spin.y*k,on:u<1};
-}
-function place(c){spin=null;drop.clear();p={x:2,y:2,d:0,c,v:2,touches:0,since:0,grounded:false};state='play';timer=0;flip=false;resets=0;drawNext()}
-function undo(){
-  if(!past.length)return;
-  cur=past.pop();clearPhysics();beams=[];
-  const s=JSON.parse(cur);
-  ({grid,queue,bag,made,score,maxChain,sent,carry,pendingAC}=s);
-  popping=null;banner='';bannerT=0;place(s.c);
-}
-const free=(x,y)=>x>=0&&x<W&&y<H&&(y<0||grid[y][x]===null);
-const fits=(x,y,d)=>free(x,y)&&free(x+DIR[d][0],y+DIR[d][1]);
-function bump(){if(!fits(p.x,p.y+1,p.d))timer=0}
-// Columns the drawing still trails behind after a sideways move (gone in 50 ms)
-const slid=()=>p.slide?p.slide.from*Math.max(0,1-(performance.now()-p.slide.at)/50):0;
-function move(dx){if(fits(p.x+dx,p.y,p.d)){if(spin)spin.sideX=spin.sideY=0; // no more levering once you move
-    p.slide={from:slid()+dx,at:performance.now()};p.x+=dx;flip=false;bump()}}
-function rotate(t){
-  const d=(p.d+t+4)%4,[dx,dy]=DIR[d],old={x:p.x,y:p.y,d:p.d};
-  if(fits(p.x,p.y,d))p.d=d;
-  else if(fits(p.x-dx,p.y-dy,d)){p.x-=dx;p.y-=dy;p.d=d}
-  else if(flip&&performance.now()-flip<300){
-    const nd=(p.d+2)%4,ny=p.y+(nd===2?-1:1);
-    // Turn around the pivot; shift it only if the other side is blocked
-    if(fits(p.x,p.y,nd))p.d=nd;
-    else if(fits(p.x,ny,nd)){p.d=nd;p.y=ny}
-    flip=false;
-  }else{flip=performance.now();return}
-  flip=false;
-  const drawn=p.v; // row the pivot is drawn on before the turn
-  p.v+=p.y-old.y;
-  if(p.d!==old.d){
-    const l=lag(),quarters=(p.d-old.d+4)%4===2?2:1;
-    // Turning to point down where the pair can't fall: if it's drawn lower than it
-    // can sit (a kick, or partway through a row), the outer blob pushes off the floor
-    const floor=p.d===2&&drawn>p.y+.02&&!fits(p.x,p.y+1,p.d);
-    if(floor)p.v=p.y;
-    spin={a:l.a-t*quarters*Math.PI/2,x:l.x+old.x-p.x,y:l.y+old.y-p.y,at:performance.now(),ms:old.x===p.x&&old.y===p.y&&!floor?130:100,fromY:drawn,
-      wallX:old.x,sideX:Math.sign(old.x-p.x),wallY:old.y,sideY:floor?1:Math.min(0,Math.sign(old.y-p.y))};
-  }
-  bump();
-}
-function down(soft){
-  if(fits(p.x,p.y+1,p.d)){p.y++;if(spin)spin.sideY=0;p.fast=!!soft;timer=0;if(soft)score++;return true}
-  return false;
-}
-function lock(){
-  past.push(cur);
-  [[p.x,p.y],[p.x+DIR[p.d][0],p.y+DIR[p.d][1]]].forEach(([x,y],i)=>{if(y>=0)grid[y][x]=p.c[i]});
-  const placed=[[p.x,p.y],[p.x+DIR[p.d][0],p.y+DIR[p.d][1]]];
-  const hard=p.hard,power=p.fast?5.5:2.5; // soft drop, or gentle gravity landing
-  p=null;chain=0;gravity();
-  // Halves with nowhere to fall land now (hardDrop handles its own)
-  if(!hard)placed.forEach(([x,y])=>{if(y>=0&&!drop.has(y*W+x))land(x,y,power)});
-  state='fall';timer=0;
-}
-function gravity(){
-  grid[0].fill(null); // the 14th row vanishes
-  drop.clear();pending=[];
-  const moved=new Map();
-  for(let x=0;x<W;x++){
-    let to=H-1;
-    for(let y=H-1;y>=0;y--){
-      const c=grid[y][x];if(c===null)continue;
-      const q=springs.get(y*W+x);if(q)moved.set(to*W+x,q);
-      if(to!==y){grid[to][x]=c;grid[y][x]=null;drop.set(to*W+x,{d:to-y,v:.004})}
-      to--;
-    }
-  }
-  springs=moved;
-}
-// Jelly physics: one damped spring per disturbed blob, keyed by cell index.
-// s > 0 is squashed, s < 0 is stretched. Time is in seconds.
-const STIFF=200,DAMP=10,STEP=1/120,MAX_SQUASH=.35,MAX_STRETCH=-.25,MAX_KICK=10;
-let springs=new Map(),pending=[],acc=0;
-function clearPhysics(){springs.clear();pending=[];acc=0;bits=[]}
-// Droplets thrown out by popped blobs: canvas pixels, times in seconds
-let bits=[];
-function burst(cells){
-  for(const[x,y]of cells){
-    const[a,b]=at(x,y),n=3+(Math.random()<.5),turn=Math.random()*7;
-    for(let i=0;i<n;i++){
-      // Spread evenly around the blob, with some randomness
-      const angle=turn+(i+Math.random()*.6)*2*Math.PI/n,speed=110+Math.random()*130;
-      bits.push({x:a+Math.cos(angle)*8,y:b+Math.sin(angle)*8,vx:Math.cos(angle)*speed,
-        vy:Math.sin(angle)*speed-120,r:4+Math.random()*3,c:grid[y][x],age:0,life:.55+Math.random()*.25});
-    }
-  }
-}
-function fly(dt){
-  bits=bits.filter(q=>(q.age+=dt)<q.life);
-  for(const q of bits){q.vy+=1100*dt;q.x+=q.vx*dt;q.y+=q.vy*dt}
-}
-function drawBits(){
-  for(const q of bits){
-    const t=q.age/q.life;
-    g.globalAlpha=1-t*t;blob(g,q.x,q.y,q.c,q.r*(1-t*.5));
-  }
-  g.globalAlpha=1;
-}
-function spring(k){
-  let q=springs.get(k);
-  if(!q)springs.set(k,q={s:0,v:0,stiff:STIFF,damp:DAMP});
-  return q;
-}
-// Hits in the same direction don't add up, so two halves landing together stay stable
-function kick(k,power){
-  const q=spring(k);
-  q.v=Math.min(MAX_KICK,q.v>0?Math.max(q.v,power):q.v+power);
-}
-// Send an impact from a landed blob through the blobs it touches, weakening at each step
-function land(x,y,power){
-  if(y<0||grid[y][x]===null)return;
-  const best=new Map([[y*W+x,{power,hop:0}]]),todo=[[x,y]];
-  // A blob landing on the bare floor keeps the impact to itself
-  const supported=y<H-1&&grid[y+1][x]!==null;
-  for(let i=0;supported&&i<todo.length;i++){
-    const[a,b]=todo[i],from=best.get(b*W+a);
-    for(const[dx,dy]of DIR){
-      const nx=a+dx,ny=b+dy,k=ny*W+nx;
-      if(nx<0||nx>=W||ny<0||ny>=H||grid[ny][nx]===null||drop.has(k))continue;
-      const pass=dy>0?.7:dy<0?.3:grid[ny][nx]===grid[b][a]?.55:.4;
-      const next=from.power*pass;
-      if(next<.7||(best.get(k)?.power||0)>=next)continue;
-      best.set(k,{power:next,hop:from.hop+1});todo.push([nx,ny]);
-    }
-  }
-  for(const[k,h]of best)pending.push({k,power:h.power,wait:h.hop*.03});
-}
-// Fixed timestep, so the motion is the same at any frame rate
-function physics(dt){
-  fly(dt/1000);
-  acc+=dt/1000;
-  for(;acc>=STEP;acc-=STEP){
-    pending=pending.filter(h=>{if((h.wait-=STEP)>0)return true;kick(h.k,h.power);return false});
-    for(const[k,q]of springs){
-      q.v+=(-q.stiff*q.s-q.damp*q.v)*STEP;
-      q.s+=q.v*STEP;
-      if(q.s>MAX_SQUASH){q.s=MAX_SQUASH;q.v=Math.min(0,q.v)}
-      if(q.s<MAX_STRETCH){q.s=MAX_STRETCH;q.v=Math.max(0,q.v)}
-      if(Math.abs(q.s)<.002&&Math.abs(q.v)<.03)springs.delete(k);
-    }
-  }
-}
-// Falling blobs stretch a little with speed (rows per ms)
-const stretch=f=>f?-Math.min(.12,f.v*2.5):0;
-function squash(x,y){
-  const k=y*W+x;
-  return Math.max(MAX_STRETCH,Math.min(MAX_SQUASH,(springs.get(k)?.s||0)+stretch(drop.get(k))));
-}
-// How far a blob rides down (or up) because of the blobs it rests on
-function sink(x,y){
-  let t=0;
-  for(let i=y+1;i<H&&grid[i][x]!==null;i++)t+=squash(x,i)*S;
-  return Math.max(-S/2,Math.min(S,t))*Math.max(0,1-off(x,y));
-}
-// Light streaks left behind by a hard drop
-let beams=[];
-function hardDrop(){
-  const from=p.v;while(down(true));p.fast=p.hard=true;
-  // Work out where each half will end up, lower half first
-  const used={},fall=[[p.x,p.y,p.c[0]],[p.x+DIR[p.d][0],p.y+DIR[p.d][1],p.c[1]]]
-    .sort((a,b)=>b[1]-a[1]).map(([x,cy,c])=>{
-      let y=H-1;while(y>=0&&grid[y][x]!==null)y--;
-      y-=used[x]||0;used[x]=(used[x]||0)+1;
-      return{x,y,c,start:from+cy-p.y}; // row it started falling from
-    });
-  const now=performance.now();
-  for(const x of new Set(fall.map(f=>f.x))){
-    const col=fall.filter(f=>f.x===x); // lowest first
-    beams.push({x,low:col[0].c,high:col[col.length-1].c,end:col[0].y,start:Math.min(...col.map(f=>f.start)),at:now});
-  }
-  lock();
-  // Both halves arrive at once; a longer fall hits harder
-  for(const f of fall)drop.delete(f.y*W+f.x);
-  for(const f of fall)land(f.x,f.y,Math.min(MAX_KICK,8+Math.max(0,f.y-f.start)*.2));
-}
-function drawBeams(){
-  const now=performance.now();
-  beams=beams.filter(q=>now-q.at<180);
-  for(const q of beams){
-    const x=q.x*S,h=at(q.x,q.end)[1],top=at(q.x,q.start)[1];
-    if(h<=top)continue;
-    const end=h+S/2,len=end-top; // run to the foot of the blob, fading out
-    const grad=g.createLinearGradient(0,top,0,end);
-    grad.addColorStop(0,COL[q.high]+'00');grad.addColorStop(.3,COL[q.high]+'99');grad.addColorStop(.65,COL[q.low]+'dd');grad.addColorStop(1,COL[q.low]+'00');
-    g.save();g.globalAlpha=1-(now-q.at)/180;
-    g.fillStyle=grad;g.fillRect(x+3,top,S-6,len);
-    // Bright edges and a white core
-    g.fillRect(x+3,top,3,len);g.fillRect(x+S-6,top,3,len);
-    const core=g.createLinearGradient(0,top,0,end);
-    core.addColorStop(0,'#ffffff00');core.addColorStop(.35,'#ffffff66');core.addColorStop(.65,'#ffffff66');core.addColorStop(1,'#ffffff00');
-    g.fillStyle=core;g.fillRect(x+S/2-4,top+len*.1,8,len*.9);
-    g.restore();
-  }
-}
-function animate(dt){
-  const arrived=[];
-  for(const[k,f]of drop){
-    f.v+=.0001*dt;f.d-=f.v*dt;
-    if(f.d<=0){drop.delete(k);arrived.push([k,f])}
-  }
-  for(const[k,f]of arrived){
-    spring(k).s+=stretch(f); // carry the falling shape over, so nothing snaps
-    land(k%W,Math.floor(k/W),Math.min(9,2+f.v*150));
-  }
-}
-function groups(){
-  const seen=new Set(),out=[];
-  for(let y=2;y<H;y++)for(let x=0;x<W;x++){
-    const c=grid[y][x];
-    if(c===null||seen.has(y*W+x))continue;
-    const cells=[[x,y]];seen.add(y*W+x);
-    for(let i=0;i<cells.length;i++)for(const[dx,dy]of DIR){
-      const a=cells[i][0]+dx,b=cells[i][1]+dy;
-      if(a>=0&&a<W&&b>=2&&b<H&&!seen.has(b*W+a)&&grid[b][a]===c){seen.add(b*W+a);cells.push([a,b])}
-    }
-    if(cells.length>=4)out.push({c,cells});
-  }
-  return out;
-}
-function resolve(){
-  const gs=groups();
-  if(!gs.length){
-    if(chain&&grid.every(r=>r.every(v=>v===null))){pendingAC=true;score+=2100;say('All Clear')}
-    spawn();return;
-  }
-  chain++;maxChain=Math.max(maxChain,chain);
-  const cells=gs.flatMap(q=>q.cells);
-  const gb=gs.reduce((s,q)=>{const n=q.cells.length;return s+(n===4?0:n>10?10:n-3)},0);
-  const mult=Math.min(999,Math.max(1,CHAIN[Math.min(chain,19)-1]+CBONUS[new Set(gs.map(q=>q.c)).size]+gb));
-  const pts=10*cells.length*mult;
-  score+=pts;
-  // 70 points per garbage blob; an earlier all clear adds 30
-  carry+=pts;let n=Math.floor(carry/70);carry%=70;
-  if(pendingAC){n+=30;pendingAC=false}
-  sent+=n;
-  say(chain+' chain!');
-  popping=cells;state='pop';timer=0;
-}
-function say(t){banner=t;bannerT=900}
-const fallSpeed=()=>scaleOn?Math.max(120,800-Math.floor(made/20)*60):800; // ms per row
-// p.v is the drawn row. It catches up at soft drop speed (40 ms per row), never jumping down
-function follow(dt){
-  const to=p.y+(fallOn&&fits(p.x,p.y+1,p.d)?Math.min(1,timer/fallSpeed()):0);
-  p.v=Math.min(to,p.v+dt/40);
-}
-function update(dt){
-  bannerT-=dt;
-  if(state==='play'){
-    // Lock after 10 floor touches, or 15 s after the first one
-    const grounded=!fits(p.x,p.y+1,p.d);
-    if(grounded&&!p.grounded)p.touches++;
-    p.grounded=grounded;
-    if(p.touches)p.since+=dt;
-    if(p.touches>=10||p.since>=15000){while(down(false));lock();return}
-    if(!fallOn)return;
-    timer+=dt;
-    if(fits(p.x,p.y+1,p.d)){if(timer>=fallSpeed())down()}
-    else if(timer>=500)lock();
-  }else if(state==='fall'){
-    animate(dt);
-    // Short rest after the last blob lands
-    if(!drop.size&&(timer+=dt)>=120){timer=0;resolve()}
-  }else if(state==='pop'){
-    if((timer+=dt)>=450){burst(popping);popping.forEach(([x,y])=>{grid[y][x]=null;springs.delete(y*W+x)});gravity();state='fall';timer=0}
-  }
-}
-function blob(c,x,y,col,r){
-  c.fillStyle=COL[col];c.beginPath();c.arc(x,y,r,0,7);c.fill();
-}
-const at=(x,y)=>[x*S+S/2,(y-2)*S+S/2];
-// Gooey neck that leaves each circle on a tangent, so the join has no corner
-// Each end follows the squash of the blob it is attached to
-function bridge(a,b,vertical,q1,q2,dy){
-  const u=10,v=17.32,hu=9.5,hv=5.5,pt=(i,j)=>{
-    const x=vertical?a+j:a+i,y=vertical?b+i:b+j,far=i>S/2,q=far?q2:q1;
-    const cx=far&&!vertical?a+S:a,foot=(far&&vertical?b+S:b)+S/2;
-    return[cx+(x-cx)/(1-q),foot+(y-foot)*(1-q)+(far?dy:0)];
-  };
-  g.beginPath();
-  g.moveTo(...pt(u,-v));
-  g.bezierCurveTo(...pt(u+hu,hv-v),...pt(S-u-hu,hv-v),...pt(S-u,-v));
-  g.lineTo(...pt(S-u,v));
-  g.bezierCurveTo(...pt(S-u-hu,v-hv),...pt(u+hu,v-hv),...pt(u,v));
-  g.fill();
-}
-function draw(){
-  g.clearRect(0,0,240,480);
-  // Faint ring marks the spawn cell
-  g.strokeStyle='#ffffff55';g.lineWidth=2;g.beginPath();g.arc(100,20,12,0,7);g.stroke();
-  drawBeams();
-  for(let y=2;y<H;y++)for(let x=0;x<W;x++){
-    const c=grid[y][x];if(c===null)continue;
-    const hit=state==='pop'&&popping.some(q=>q[0]===x&&q[1]===y);
-    if(hit&&(timer/75|0)%2)continue;
-    const d=off(x,y),[a,top]=at(x,y),low=sink(x,y),b=top-d*S+low;
-    g.fillStyle=COL[c];
-    const q=squash(x,y);
-    if(x<W-1&&grid[y][x+1]===c&&off(x+1,y)===d)bridge(a,b,false,q,squash(x+1,y),sink(x+1,y)-low);
-    if(y<H-1&&grid[y+1][x]===c&&off(x,y+1)===d)bridge(a,b,true,q,squash(x,y+1),sink(x,y+1)-low);
-    // Squash and stretch about the bottom of the blob
-    g.save();g.translate(a,b+S/2);g.scale(1/(1-q),1-q);g.translate(-a,-b-S/2);
-    blob(g,a,b,c,S/2);
-    g.restore();
-  }
-  if(p){
-    const cells=[[p.x,p.y],[p.x+DIR[p.d][0],p.y+DIR[p.d][1]]];
-    // Ghost: each half falls on its own
-    const used={};
-    cells.map((q,i)=>[...q,p.c[i]]).sort((a,b)=>b[1]-a[1]).forEach(([x,,c])=>{
-      let y=H-1;while(y>=0&&grid[y][x]!==null)y--;
-      y-=used[x]||0;used[x]=(used[x]||0)+1;
-      const[a,b]=at(x,y);g.fillStyle=COL[c];g.beginPath();g.arc(a,b,7,0,7);g.fill();
-    });
-    const l=lag(),angle=(p.d-1)*Math.PI/2+l.a,cos=Math.cos(angle),sin=Math.sin(angle);
-    let x=p.x+l.x-slid(),y=p.v+l.y;
-    if(l.on){
-      // Kicked: the outer blob stays pressed on the surface and levers the pivot away,
-      // so pivot = surface - how far the outer blob reaches toward it at this angle
-      if(spin.sideX)x=spin.wallX-spin.sideX*Math.max(0,spin.sideX*cos);
-      // Floor: the wall formula turned 90 degrees. From a full row down this is
-      // surface - max(0,sin); mid-row, the shorter push is spread over the same curve
-      if(spin.sideY>0)y=p.y+Math.min(1,spin.fromY-p.y)*(1-Math.max(0,sin));
-      if(spin.sideY<0)y=p.v-p.y+spin.wallY+Math.max(0,-sin);
-    }
-// Neither half may be drawn below the floor or stack of the column it is over
-    for(const[dx,dy]of[[0,0],[cos,sin]]){
-      const col=Math.round(x+dx);let row=p.y;
-      if(!free(col,row))continue;
-      while(free(col,row+1))row++;
-      y=Math.min(y,row-dy);
-    }
-    const[a,b]=at(x,y);
-    blob(g,a,b,p.c[0],S/2);
-    blob(g,a+cos*S,b+sin*S,p.c[1],S/2);
-  }
-  drawBits();
-  const msg=state==='over'?'Game Over':paused?'Paused':bannerT>0?banner:'';
-  if(msg){
-    g.font='800 32px system-ui';g.textAlign='center';g.lineWidth=6;g.strokeStyle='#1d1b4b';g.fillStyle='#fff';
-    g.strokeText(msg,120,200);g.fillText(msg,120,200);
-  }
-  if(score>best){best=score;try{localStorage.setItem('poshiBest',best)}catch(e){}}
-  $('score').textContent=score;$('best').textContent=best;$('chain').textContent=maxChain;$('garbage').textContent=sent;
-}
-function drawNext(){
-  nx.clearRect(0,0,96,140);
-  queue.forEach((c,i)=>{const x=i?60:25,y=i?91:25,r=i?13:17;
-    // Each pair gets its own black box; the two share an edge
-    nx.fillStyle='#000';nx.beginPath();nx.roundRect(x-r-8,y-r-8,2*r+16,4*r+16,12);nx.fill();
-    blob(nx,x,y,c[1],r);blob(nx,x,y+r*2,c[0],r)});
-}
-function togglePause(){if(state==='over')return;paused=!paused;$('pause').textContent=paused?'Resume':'Pause'}
-function act(a){
-  if(a==='pause')return togglePause();
-  if(a==='restart')return reset();
-  if(paused)return;
-  if(a==='undo')return undo();
-  if(state!=='play')return;
-  if(a==='left')move(-1);
-  else if(a==='right')move(1);
-  // Soft dropping onto the floor or stack locks at once; gravity keeps its lock delay
-  else if(a==='soft'){down(true);if(!fits(p.x,p.y+1,p.d)){p.fast=true;lock()}}
-  else if(a==='cw')rotate(1);
-  else if(a==='ccw')rotate(-1);
-  else if(a==='hard'){hardDrop()}
-}
-// Own key repeat so movement feels the same on every device
-const held={};
-function press(k){
-  release(k);act(k);
-  // DAS 200 ms, ARR 33 ms per column
-  const F=1000/60,rep={left:[200,33],right:[200,33],soft:[40,40]}[k];
-  if(rep)held[k]=setTimeout(function f(){act(k);held[k]=setTimeout(f,rep[1])},rep[0]);
-}
-function release(k){clearTimeout(held[k])}
-const norm=e=>e.key.length===1?e.key.toLowerCase():e.key;
-const NAMES={left:'Move left',right:'Move right',soft:'Soft drop',hard:'Hard drop',cw:'Rotate right',ccw:'Rotate left',undo:'Undo',pause:'Pause',restart:'New game'};
-const DEFAULTS={left:['ArrowLeft'],right:['ArrowRight'],soft:['ArrowDown'],hard:[' '],cw:['x','ArrowUp'],ccw:['c'],undo:['z'],pause:['p'],restart:['r']};
-const copy=()=>JSON.parse(JSON.stringify(DEFAULTS));
-let binds=copy(),listening=null,wasPaused=false;
-try{const s=JSON.parse(localStorage.getItem('poshiBinds'));for(const a in NAMES)if(Array.isArray(s?.[a]))binds[a]=s[a];
-  // Keys saved before undo existed: Z now belongs to undo
-  if(s&&!s.undo){for(const a in binds)if(a!=='undo')binds[a]=binds[a].filter(v=>v!=='z');if(!binds.ccw.length&&!Object.values(binds).flat().includes('c'))binds.ccw=['c']}
-}catch(e){}
-const actionFor=k=>Object.keys(binds).find(a=>binds[a].includes(k));
-const label=k=>k===' '?'Space':k.length===1?k.toUpperCase():k.replace(/^Arrow(.*)/,'$1 arrow');
-function showBinds(){
-  $('binds').replaceChildren(...Object.keys(NAMES).flatMap(a=>{
-    const n=document.createElement('span'),b=document.createElement('button');
-    n.textContent=NAMES[a];
-    b.textContent=listening===a?'Press a key…':binds[a].map(label).join(' / ')||'Not set';
-    b.onclick=()=>{listening=a;$('hint').textContent='Press the new key, or Esc to cancel.';b.blur();showBinds()};
-    return[n,b];
-  }));
-}
-function saveBinds(){try{localStorage.setItem('poshiBinds',JSON.stringify(binds))}catch(e){}}
-addEventListener('keydown',e=>{
-  const k=norm(e);
-  if($('dlg').open){
-    if(!listening)return;
-    e.preventDefault();
-    if(k!=='Escape'&&k!=='Tab'){
-      // A key can only do one thing, so take it from any other action
-      for(const a in binds)binds[a]=binds[a].filter(v=>v!==k);
-      binds[listening]=[k];saveBinds();
-    }
-    listening=null;$('hint').textContent='';showBinds();return;
-  }
-  const a=actionFor(k);
-  if(!a||e.ctrlKey||e.metaKey||e.altKey)return;
-  e.preventDefault();if(!e.repeat)press(a);
-});
-addEventListener('keyup',e=>release(actionFor(norm(e))));
-$('settings').onclick=e=>{
-  e.target.blur();Object.keys(held).forEach(release);
-  wasPaused=paused;if(!paused)togglePause();
-  listening=null;$('hint').textContent='';showBinds();$('dlg').showModal();
-};
-$('defaults').onclick=()=>{binds=copy();listening=null;$('hint').textContent='';saveBinds();showBinds()};
-$('done').onclick=()=>$('dlg').close();
-$('dlg').onclose=()=>{listening=null;if(!wasPaused&&paused)togglePause();document.activeElement.blur()};
-addEventListener('blur',()=>Object.keys(held).forEach(release));
-document.querySelectorAll('#pad button').forEach(b=>{
-  const k=b.dataset.a;
-  b.onpointerdown=e=>{e.preventDefault();press(k)};
-  b.onpointerup=b.onpointerleave=b.onpointercancel=()=>release(k);
-});
-function showFall(){$('fall').textContent='Gravity: '+(fallOn?'on':'off');$('fall').setAttribute('aria-pressed',fallOn)}
-try{fallOn=localStorage.getItem('poshiFall')!=='off'}catch(e){}
-showFall();
-$('fall').onclick=e=>{fallOn=!fallOn;timer=0;showFall();try{localStorage.setItem('poshiFall',fallOn?'on':'off')}catch(x){}e.target.blur()};
-// Optional speed-up as more pairs appear
-let scaleOn=true;
-try{scaleOn=localStorage.getItem('poshiScale')!=='off'}catch(e){}
-function showScale(){$('scale').textContent='Speed up: '+(scaleOn?'on':'off');$('scale').setAttribute('aria-pressed',scaleOn)}
-showScale();
-$('scale').onclick=e=>{scaleOn=!scaleOn;showScale();try{localStorage.setItem('poshiScale',scaleOn?'on':'off')}catch(x){}e.target.blur()};
-$('pause').onclick=e=>{togglePause();e.target.blur()};
-$('undo').onclick=e=>{act('undo');e.target.blur()};
-$('restart').onclick=e=>{reset();e.target.blur()};
-$('colors').onchange=e=>{reset();e.target.blur()};
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused)togglePause()});
-let last=0;
-function loop(t){
-  const dt=Math.min(50,t-last);last=t;
-  if(!paused&&state!=='over'){update(dt);if(state==='play')follow(dt)}
-  if(!paused)physics(dt);
-  draw();requestAnimationFrame(loop);
-}
-reset();requestAnimationFrame(loop);
-</script>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Poshi</title>
+    <meta name="claude:search" content="Poshi is a falling-pair puzzle game. Match four or more same-colored blobs and build chains for points. Playable with keyboard or touch buttons.">
+    <style>
+        :root{--bg:#f4f4f6;--ink:#222230;--well:#232330;--btn:#fff;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+        @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17171d;--ink:#ececf2;--well:#08080c;--btn:#26262f;color-scheme:dark}}
+        :root[data-theme="dark"]{--bg:#17171d;--ink:#ececf2;--well:#08080c;--btn:#26262f;color-scheme:dark}
+        *{box-sizing:inherit;margin:0;-webkit-tap-highlight-color:transparent}
+        body{background:var(--bg);color:var(--ink);font:700 14px ui-rounded,"Nunito",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px}
+        main{display:flex;gap:8px;align-items:flex-start}
+        #board{display:block;outline:1px solid #fff;width:min(34vh,300px,100vw - 236px);height:auto;aspect-ratio:1/2;touch-action:none;background:var(--well)}
+        .frame{padding:4px;background:var(--well)}
+        aside{width:88px;display:flex;flex-direction:column;gap:8px}
+        #next{width:88px}
+        b{display:block;font-size:20px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+        button{border-radius:0;font:inherit;color:var(--ink);background:var(--btn);border:2px solid var(--ink);padding:8px;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+        select{font:inherit;width:100%;color:var(--ink);background:var(--btn);border:2px solid var(--ink);border-radius:0;padding:4px}
+        /* Touch controls: only on devices whose main pointer is a finger */
+        #pad,#undo{display:none}
+        @media (pointer:coarse){
+        #undo{display:block}
+        #pad{display:grid;grid-template-columns:repeat(5,1fr);grid-template-areas:". . . soft hard" "left right . ccw cw";column-gap:1.3%;row-gap:12px;width:min(520px,100% - 20px);position:fixed;left:0;right:0;margin:0 auto;bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+        /* Keep the game clear of the pinned buttons */
+        :root{--pad:calc(min(100vw - 20px,520px)*.39 + 12px)}
+        body{padding-bottom:calc(var(--pad) + 20px)}
+        #board{width:max(110px,min(34vh,300px,100vw - 236px,(100dvh - var(--pad) - 48px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))/2))}
+        }
+        #pad button{aspect-ratio:1;min-width:0;padding:0;background:#365264;border:2px solid #666;touch-action:none;-webkit-touch-callout:none}
+        #pad svg{display:block;width:100%;height:100%;fill:none;stroke:#000;stroke-width:10;pointer-events:none}
+        #pad .tip{fill:#000;stroke-width:3}
+        [data-a="left"]{grid-area:left}
+        [data-a="right"]{grid-area:right}
+        [data-a="soft"]{grid-area:soft}
+        [data-a="hard"]{grid-area:hard}
+        [data-a="ccw"]{grid-area:ccw}
+        [data-a="cw"]{grid-area:cw}
+        p{max-width:360px;text-align:center;font-weight:500}
+        dialog{border-radius:0;margin:auto;background:var(--bg);color:var(--ink);border:2px solid var(--ink);padding:16px;width:min(320px,92vw)}
+        dialog::backdrop{background:#0008}
+        #binds{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin:12px 0}
+    </style>
+</head>
+
+<body>
+    <main>
+        <aside>
+            <button id="pause">Pause</button>
+            <button id="restart">New game</button>
+            <button id="fall" aria-pressed="true">Gravity: on</button>
+            <button id="scale" aria-pressed="true">Speed up: on</button>
+            <button id="settings">Keybinds</button>
+            <button id="undo">Undo</button>
+        </aside>
+        <div class="frame">
+            <canvas id="board" width="240" height="480" aria-label="Game board"></canvas>
+        </div>
+        <aside>
+            <canvas id="next" width="96" height="140" aria-label="Next pairs"></canvas>
+            <div>Score<b id="score">0</b></div>
+            <div>Best<b id="best">0</b></div>
+            <div>Max chain<b id="chain">0</b></div>
+            <div>Garbage sent<b id="garbage">0</b></div>
+            <label>Colors
+                <select id="colors">
+                    <option>3</option>
+                    <option selected>4</option>
+                    <option>5</option>
+                </select>
+            </label>
+        </aside>
+    </main>
+    <div id="pad">
+        <button data-a="left" aria-label="Move left">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+                <path d="M61 26 37 50l24 24" />
+            </svg>
+        </button>
+        <button data-a="right" aria-label="Move right">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+                <path d="M39 26 63 50 39 74" />
+            </svg>
+        </button>
+        <button data-a="soft" aria-label="Soft drop">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+                <path d="M50 21v48M26 47l24 24 24-24" />
+            </svg>
+        </button>
+        <button data-a="hard" aria-label="Hard drop">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+                <path d="M50 21v39M32 45l18 18 18-18M22 72h56" />
+            </svg>
+        </button>
+        <button data-a="ccw" aria-label="Rotate left">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+                <path d="M45 75c13 0 22-11 22-24S57 30 45 30" />
+                <path class="tip" d="M31 30 48 19v22z" />
+            </svg>
+        </button>
+        <button data-a="cw" aria-label="Rotate right">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+                <path d="M55 75c-13 0-22-11-22-24s10-21 22-21" />
+                <path class="tip" d="M69 30 52 19v22z" />
+            </svg>
+        </button>
+    </div>
+    <dialog id="dlg" aria-label="Keybinds">
+        <h2>Keybinds</h2>
+        <div id="binds"></div>
+        <p id="hint" aria-live="polite"></p>
+        <button id="defaults">Reset to defaults</button>
+        <button id="done">Done</button>
+    </dialog>
+    <script>
+        const $=id=>document.getElementById(id),cv=$('board'),g=cv.getContext('2d'),nx=$('next').getContext('2d');
+        const W=6,H=14,S=40,COL=['#ff5470','#3ddc84','#4aa8ff','#ffd23f','#b56bff'];
+        const DIR=[[0,-1],[1,0],[0,1],[-1,0]];
+        const CHAIN=[0,8,16,32,64,96,128,160,192,224,256,288,320,352,384,416,448,480,512];
+        const CBONUS=[0,0,3,6,12,24];
+        let past=[],cur,fallOn=true,grid,p,queue,bag,score,best=0,maxChain,sent,carry,state,timer,made,chain,popping,paused,flip,resets,pendingAC,banner,bannerT=0,nColors;
+        try{best=+localStorage.getItem('poshiBest')||0}catch(e){}
+        
+        function color(){
+          // First three pairs use at most 3 colors
+          if(made++<6)return Math.random()*3|0;
+          if(!bag.length){for(let i=0;i<nColors*16;i++)bag.push(i%nColors);
+            for(let i=bag.length-1;i;i--){const j=Math.random()*(i+1)|0;[bag[i],bag[j]]=[bag[j],bag[i]]}}
+          return bag.pop();
+        }
+        const pair=()=>[color(),color()];
+        function reset(){
+          nColors=+$('colors').value;
+          grid=Array.from({length:H},()=>Array(W).fill(null));
+          clearPhysics();beams=[];
+          bag=[];made=0;queue=[pair(),pair()];
+          past=[];score=maxChain=sent=carry=0;pendingAC=false;paused=false;banner='';bannerT=0;
+          $('pause').textContent='Pause';
+          spawn();
+        }
+        function spawn(){
+          if(grid[2][2]!==null){state='over';return}
+          const c=queue.shift();queue.push(pair());
+          // Remember everything as this pair appears, for undo
+          cur=JSON.stringify({grid,queue,bag,made,c,score,maxChain,sent,carry,pendingAC});
+          place(c);
+        }
+        // Blobs still falling: cell index -> rows left to travel and speed
+        let drop=new Map();
+        const off=(x,y)=>drop.get(y*W+x)?.d||0;
+        // Rotation animation: how far the drawing still lags behind the real pair
+        let spin=null;
+        function lag(){
+          if(!spin)return{a:0,x:0,y:0,on:false};
+          const u=Math.min(1,(performance.now()-spin.at)/spin.ms),k=(1+Math.cos(Math.PI*u))/2; // sine in-out
+          return{a:spin.a*k,x:spin.x*k,y:spin.y*k,on:u<1};
+        }
+        function place(c){spin=null;drop.clear();p={x:2,y:2,d:0,c,v:2,touches:0,since:0,grounded:false};state='play';timer=0;flip=false;resets=0;drawNext()}
+        function undo(){
+          if(!past.length)return;
+          cur=past.pop();clearPhysics();beams=[];
+          const s=JSON.parse(cur);
+          ({grid,queue,bag,made,score,maxChain,sent,carry,pendingAC}=s);
+          popping=null;banner='';bannerT=0;place(s.c);
+        }
+        const free=(x,y)=>x>=0&&x<W&&y<H&&(y<0||grid[y][x]===null);
+        const fits=(x,y,d)=>free(x,y)&&free(x+DIR[d][0],y+DIR[d][1]);
+        function bump(){if(!fits(p.x,p.y+1,p.d))timer=0}
+        // Columns the drawing still trails behind after a sideways move (gone in 50 ms)
+        const slid=()=>p.slide?p.slide.from*Math.max(0,1-(performance.now()-p.slide.at)/50):0;
+        function move(dx){if(fits(p.x+dx,p.y,p.d)){if(spin)spin.sideX=spin.sideY=0; // no more levering once you move
+            p.slide={from:slid()+dx,at:performance.now()};p.x+=dx;flip=false;bump()}}
+        function rotate(t){
+          const d=(p.d+t+4)%4,[dx,dy]=DIR[d],old={x:p.x,y:p.y,d:p.d};
+          if(fits(p.x,p.y,d))p.d=d;
+          else if(fits(p.x-dx,p.y-dy,d)){p.x-=dx;p.y-=dy;p.d=d}
+          else if(flip&&performance.now()-flip<300){
+            const nd=(p.d+2)%4,ny=p.y+(nd===2?-1:1);
+            // Turn around the pivot; shift it only if the other side is blocked
+            if(fits(p.x,p.y,nd))p.d=nd;
+            else if(fits(p.x,ny,nd)){p.d=nd;p.y=ny}
+            flip=false;
+          }else{flip=performance.now();return}
+          flip=false;
+          const drawn=p.v; // row the pivot is drawn on before the turn
+          p.v+=p.y-old.y;
+          if(p.d!==old.d){
+            const l=lag(),quarters=(p.d-old.d+4)%4===2?2:1;
+            // Turning to point down where the pair can't fall: if it's drawn lower than it
+            // can sit (a kick, or partway through a row), the outer blob pushes off the floor
+            const floor=p.d===2&&drawn>p.y+.02&&!fits(p.x,p.y+1,p.d);
+            if(floor)p.v=p.y;
+            spin={a:l.a-t*quarters*Math.PI/2,x:l.x+old.x-p.x,y:l.y+old.y-p.y,at:performance.now(),ms:old.x===p.x&&old.y===p.y&&!floor?130:100,fromY:drawn,
+              wallX:old.x,sideX:Math.sign(old.x-p.x),wallY:old.y,sideY:floor?1:Math.min(0,Math.sign(old.y-p.y))};
+          }
+          bump();
+        }
+        function down(soft){
+          if(fits(p.x,p.y+1,p.d)){p.y++;if(spin)spin.sideY=0;p.fast=!!soft;timer=0;if(soft)score++;return true}
+          return false;
+        }
+        function lock(){
+          past.push(cur);
+          [[p.x,p.y],[p.x+DIR[p.d][0],p.y+DIR[p.d][1]]].forEach(([x,y],i)=>{if(y>=0)grid[y][x]=p.c[i]});
+          const placed=[[p.x,p.y],[p.x+DIR[p.d][0],p.y+DIR[p.d][1]]];
+          const hard=p.hard,power=p.fast?5.5:2.5; // soft drop, or gentle gravity landing
+          p=null;chain=0;gravity();
+          // Halves with nowhere to fall land now (hardDrop handles its own)
+          if(!hard)placed.forEach(([x,y])=>{if(y>=0&&!drop.has(y*W+x))land(x,y,power)});
+          state='fall';timer=0;
+        }
+        function gravity(){
+          grid[0].fill(null); // the 14th row vanishes
+          drop.clear();pending=[];
+          const moved=new Map();
+          for(let x=0;x<W;x++){
+            let to=H-1;
+            for(let y=H-1;y>=0;y--){
+              const c=grid[y][x];if(c===null)continue;
+              const q=springs.get(y*W+x);if(q)moved.set(to*W+x,q);
+              if(to!==y){grid[to][x]=c;grid[y][x]=null;drop.set(to*W+x,{d:to-y,v:.004})}
+              to--;
+            }
+          }
+          springs=moved;
+        }
+        // Jelly physics: one damped spring per disturbed blob, keyed by cell index.
+        // s > 0 is squashed, s < 0 is stretched. Time is in seconds.
+        const STIFF=200,DAMP=10,STEP=1/120,MAX_SQUASH=.35,MAX_STRETCH=-.25,MAX_KICK=10;
+        let springs=new Map(),pending=[],acc=0;
+        function clearPhysics(){springs.clear();pending=[];acc=0;bits=[]}
+        // Droplets thrown out by popped blobs: canvas pixels, times in seconds
+        let bits=[];
+        function burst(cells){
+          for(const[x,y]of cells){
+            const[a,b]=at(x,y),n=3+(Math.random()<.5),turn=Math.random()*7;
+            for(let i=0;i<n;i++){
+              // Spread evenly around the blob, with some randomness
+              const angle=turn+(i+Math.random()*.6)*2*Math.PI/n,speed=110+Math.random()*130;
+              bits.push({x:a+Math.cos(angle)*8,y:b+Math.sin(angle)*8,vx:Math.cos(angle)*speed,
+                vy:Math.sin(angle)*speed-120,r:4+Math.random()*3,c:grid[y][x],age:0,life:.55+Math.random()*.25});
+            }
+          }
+        }
+        function fly(dt){
+          bits=bits.filter(q=>(q.age+=dt)<q.life);
+          for(const q of bits){q.vy+=1100*dt;q.x+=q.vx*dt;q.y+=q.vy*dt}
+        }
+        function drawBits(){
+          for(const q of bits){
+            const t=q.age/q.life;
+            g.globalAlpha=1-t*t;blob(g,q.x,q.y,q.c,q.r*(1-t*.5));
+          }
+          g.globalAlpha=1;
+        }
+        function spring(k){
+          let q=springs.get(k);
+          if(!q)springs.set(k,q={s:0,v:0,stiff:STIFF,damp:DAMP});
+          return q;
+        }
+        // Hits in the same direction don't add up, so two halves landing together stay stable
+        function kick(k,power){
+          const q=spring(k);
+          q.v=Math.min(MAX_KICK,q.v>0?Math.max(q.v,power):q.v+power);
+        }
+        // Send an impact from a landed blob through the blobs it touches, weakening at each step
+        function land(x,y,power){
+          if(y<0||grid[y][x]===null)return;
+          const best=new Map([[y*W+x,{power,hop:0}]]),todo=[[x,y]];
+          // A blob landing on the bare floor keeps the impact to itself
+          const supported=y<H-1&&grid[y+1][x]!==null;
+          for(let i=0;supported&&i<todo.length;i++){
+            const[a,b]=todo[i],from=best.get(b*W+a);
+            for(const[dx,dy]of DIR){
+              const nx=a+dx,ny=b+dy,k=ny*W+nx;
+              if(nx<0||nx>=W||ny<0||ny>=H||grid[ny][nx]===null||drop.has(k))continue;
+              const pass=dy>0?.7:dy<0?.3:grid[ny][nx]===grid[b][a]?.55:.4;
+              const next=from.power*pass;
+              if(next<.7||(best.get(k)?.power||0)>=next)continue;
+              best.set(k,{power:next,hop:from.hop+1});todo.push([nx,ny]);
+            }
+          }
+          for(const[k,h]of best)pending.push({k,power:h.power,wait:h.hop*.03});
+        }
+        // Fixed timestep, so the motion is the same at any frame rate
+        function physics(dt){
+          fly(dt/1000);
+          acc+=dt/1000;
+          for(;acc>=STEP;acc-=STEP){
+            pending=pending.filter(h=>{if((h.wait-=STEP)>0)return true;kick(h.k,h.power);return false});
+            for(const[k,q]of springs){
+              q.v+=(-q.stiff*q.s-q.damp*q.v)*STEP;
+              q.s+=q.v*STEP;
+              if(q.s>MAX_SQUASH){q.s=MAX_SQUASH;q.v=Math.min(0,q.v)}
+              if(q.s<MAX_STRETCH){q.s=MAX_STRETCH;q.v=Math.max(0,q.v)}
+              if(Math.abs(q.s)<.002&&Math.abs(q.v)<.03)springs.delete(k);
+            }
+          }
+        }
+        // Falling blobs stretch a little with speed (rows per ms)
+        const stretch=f=>f?-Math.min(.12,f.v*2.5):0;
+        function squash(x,y){
+          const k=y*W+x;
+          return Math.max(MAX_STRETCH,Math.min(MAX_SQUASH,(springs.get(k)?.s||0)+stretch(drop.get(k))));
+        }
+        // How far a blob rides down (or up) because of the blobs it rests on
+        function sink(x,y){
+          let t=0;
+          for(let i=y+1;i<H&&grid[i][x]!==null;i++)t+=squash(x,i)*S;
+          return Math.max(-S/2,Math.min(S,t))*Math.max(0,1-off(x,y));
+        }
+        // Light streaks left behind by a hard drop
+        let beams=[];
+        function hardDrop(){
+          const from=p.v;while(down(true));p.fast=p.hard=true;
+          // Work out where each half will end up, lower half first
+          const used={},fall=[[p.x,p.y,p.c[0]],[p.x+DIR[p.d][0],p.y+DIR[p.d][1],p.c[1]]]
+            .sort((a,b)=>b[1]-a[1]).map(([x,cy,c])=>{
+              let y=H-1;while(y>=0&&grid[y][x]!==null)y--;
+              y-=used[x]||0;used[x]=(used[x]||0)+1;
+              return{x,y,c,start:from+cy-p.y}; // row it started falling from
+            });
+          const now=performance.now();
+          for(const x of new Set(fall.map(f=>f.x))){
+            const col=fall.filter(f=>f.x===x); // lowest first
+            beams.push({x,low:col[0].c,high:col[col.length-1].c,end:col[0].y,start:Math.min(...col.map(f=>f.start)),at:now});
+          }
+          lock();
+          // Both halves arrive at once; a longer fall hits harder
+          for(const f of fall)drop.delete(f.y*W+f.x);
+          for(const f of fall)land(f.x,f.y,Math.min(MAX_KICK,8+Math.max(0,f.y-f.start)*.2));
+        }
+        function drawBeams(){
+          const now=performance.now();
+          beams=beams.filter(q=>now-q.at<180);
+          for(const q of beams){
+            const x=q.x*S,h=at(q.x,q.end)[1],top=at(q.x,q.start)[1];
+            if(h<=top)continue;
+            const end=h+S/2,len=end-top; // run to the foot of the blob, fading out
+            const grad=g.createLinearGradient(0,top,0,end);
+            grad.addColorStop(0,COL[q.high]+'00');grad.addColorStop(.3,COL[q.high]+'99');grad.addColorStop(.65,COL[q.low]+'dd');grad.addColorStop(1,COL[q.low]+'00');
+            g.save();g.globalAlpha=1-(now-q.at)/180;
+            g.fillStyle=grad;g.fillRect(x+3,top,S-6,len);
+            // Bright edges and a white core
+            g.fillRect(x+3,top,3,len);g.fillRect(x+S-6,top,3,len);
+            const core=g.createLinearGradient(0,top,0,end);
+            core.addColorStop(0,'#ffffff00');core.addColorStop(.35,'#ffffff66');core.addColorStop(.65,'#ffffff66');core.addColorStop(1,'#ffffff00');
+            g.fillStyle=core;g.fillRect(x+S/2-4,top+len*.1,8,len*.9);
+            g.restore();
+          }
+        }
+        function animate(dt){
+          const arrived=[];
+          for(const[k,f]of drop){
+            f.v+=.0001*dt;f.d-=f.v*dt;
+            if(f.d<=0){drop.delete(k);arrived.push([k,f])}
+          }
+          for(const[k,f]of arrived){
+            spring(k).s+=stretch(f); // carry the falling shape over, so nothing snaps
+            land(k%W,Math.floor(k/W),Math.min(9,2+f.v*150));
+          }
+        }
+        function groups(){
+          const seen=new Set(),out=[];
+          for(let y=2;y<H;y++)for(let x=0;x<W;x++){
+            const c=grid[y][x];
+            if(c===null||seen.has(y*W+x))continue;
+            const cells=[[x,y]];seen.add(y*W+x);
+            for(let i=0;i<cells.length;i++)for(const[dx,dy]of DIR){
+              const a=cells[i][0]+dx,b=cells[i][1]+dy;
+              if(a>=0&&a<W&&b>=2&&b<H&&!seen.has(b*W+a)&&grid[b][a]===c){seen.add(b*W+a);cells.push([a,b])}
+            }
+            if(cells.length>=4)out.push({c,cells});
+          }
+          return out;
+        }
+        function resolve(){
+          const gs=groups();
+          if(!gs.length){
+            if(chain&&grid.every(r=>r.every(v=>v===null))){pendingAC=true;score+=2100;say('All Clear')}
+            spawn();return;
+          }
+          chain++;maxChain=Math.max(maxChain,chain);
+          const cells=gs.flatMap(q=>q.cells);
+          const gb=gs.reduce((s,q)=>{const n=q.cells.length;return s+(n===4?0:n>10?10:n-3)},0);
+          const mult=Math.min(999,Math.max(1,CHAIN[Math.min(chain,19)-1]+CBONUS[new Set(gs.map(q=>q.c)).size]+gb));
+          const pts=10*cells.length*mult;
+          score+=pts;
+          // 70 points per garbage blob; an earlier all clear adds 30
+          carry+=pts;let n=Math.floor(carry/70);carry%=70;
+          if(pendingAC){n+=30;pendingAC=false}
+          sent+=n;
+          say(chain+' chain!');
+          popping=cells;state='pop';timer=0;
+        }
+        function say(t){banner=t;bannerT=900}
+        const fallSpeed=()=>scaleOn?Math.max(120,800-Math.floor(made/20)*60):800; // ms per row
+        // p.v is the drawn row. It catches up at soft drop speed (40 ms per row), never jumping down
+        function follow(dt){
+          const to=p.y+(fallOn&&fits(p.x,p.y+1,p.d)?Math.min(1,timer/fallSpeed()):0);
+          p.v=Math.min(to,p.v+dt/40);
+        }
+        function update(dt){
+          bannerT-=dt;
+          if(state==='play'){
+            // Lock after 10 floor touches, or 15 s after the first one
+            const grounded=!fits(p.x,p.y+1,p.d);
+            if(grounded&&!p.grounded)p.touches++;
+            p.grounded=grounded;
+            if(p.touches)p.since+=dt;
+            if(p.touches>=10||p.since>=15000){while(down(false));lock();return}
+            if(!fallOn)return;
+            timer+=dt;
+            if(fits(p.x,p.y+1,p.d)){if(timer>=fallSpeed())down()}
+            else if(timer>=500)lock();
+          }else if(state==='fall'){
+            animate(dt);
+            // Short rest after the last blob lands
+            if(!drop.size&&(timer+=dt)>=120){timer=0;resolve()}
+          }else if(state==='pop'){
+            if((timer+=dt)>=450){burst(popping);popping.forEach(([x,y])=>{grid[y][x]=null;springs.delete(y*W+x)});gravity();state='fall';timer=0}
+          }
+        }
+        function blob(c,x,y,col,r){
+          c.fillStyle=COL[col];c.beginPath();c.arc(x,y,r,0,7);c.fill();
+        }
+        const at=(x,y)=>[x*S+S/2,(y-2)*S+S/2];
+        // Gooey neck that leaves each circle on a tangent, so the join has no corner
+        // Each end follows the squash of the blob it is attached to
+        function bridge(a,b,vertical,q1,q2,dy){
+          const u=10,v=17.32,hu=9.5,hv=5.5,pt=(i,j)=>{
+            const x=vertical?a+j:a+i,y=vertical?b+i:b+j,far=i>S/2,q=far?q2:q1;
+            const cx=far&&!vertical?a+S:a,foot=(far&&vertical?b+S:b)+S/2;
+            return[cx+(x-cx)/(1-q),foot+(y-foot)*(1-q)+(far?dy:0)];
+          };
+          g.beginPath();
+          g.moveTo(...pt(u,-v));
+          g.bezierCurveTo(...pt(u+hu,hv-v),...pt(S-u-hu,hv-v),...pt(S-u,-v));
+          g.lineTo(...pt(S-u,v));
+          g.bezierCurveTo(...pt(S-u-hu,v-hv),...pt(u+hu,v-hv),...pt(u,v));
+          g.fill();
+        }
+        function draw(){
+          g.clearRect(0,0,240,480);
+          // Faint ring marks the spawn cell
+          g.strokeStyle='#ffffff55';g.lineWidth=2;g.beginPath();g.arc(100,20,12,0,7);g.stroke();
+          drawBeams();
+          for(let y=2;y<H;y++)for(let x=0;x<W;x++){
+            const c=grid[y][x];if(c===null)continue;
+            const hit=state==='pop'&&popping.some(q=>q[0]===x&&q[1]===y);
+            if(hit&&(timer/75|0)%2)continue;
+            const d=off(x,y),[a,top]=at(x,y),low=sink(x,y),b=top-d*S+low;
+            g.fillStyle=COL[c];
+            const q=squash(x,y);
+            if(x<W-1&&grid[y][x+1]===c&&off(x+1,y)===d)bridge(a,b,false,q,squash(x+1,y),sink(x+1,y)-low);
+            if(y<H-1&&grid[y+1][x]===c&&off(x,y+1)===d)bridge(a,b,true,q,squash(x,y+1),sink(x,y+1)-low);
+            // Squash and stretch about the bottom of the blob
+            g.save();g.translate(a,b+S/2);g.scale(1/(1-q),1-q);g.translate(-a,-b-S/2);
+            blob(g,a,b,c,S/2);
+            g.restore();
+          }
+          if(p){
+            const cells=[[p.x,p.y],[p.x+DIR[p.d][0],p.y+DIR[p.d][1]]];
+            // Ghost: each half falls on its own
+            const used={};
+            cells.map((q,i)=>[...q,p.c[i]]).sort((a,b)=>b[1]-a[1]).forEach(([x,,c])=>{
+              let y=H-1;while(y>=0&&grid[y][x]!==null)y--;
+              y-=used[x]||0;used[x]=(used[x]||0)+1;
+              const[a,b]=at(x,y);g.fillStyle=COL[c];g.beginPath();g.arc(a,b,7,0,7);g.fill();
+            });
+            const l=lag(),angle=(p.d-1)*Math.PI/2+l.a,cos=Math.cos(angle),sin=Math.sin(angle);
+            let x=p.x+l.x-slid(),y=p.v+l.y;
+            if(l.on){
+              // Kicked: the outer blob stays pressed on the surface and levers the pivot away,
+              // so pivot = surface - how far the outer blob reaches toward it at this angle
+              if(spin.sideX)x=spin.wallX-spin.sideX*Math.max(0,spin.sideX*cos);
+              // Floor: the wall formula turned 90 degrees. From a full row down this is
+              // surface - max(0,sin); mid-row, the shorter push is spread over the same curve
+              if(spin.sideY>0)y=p.y+Math.min(1,spin.fromY-p.y)*(1-Math.max(0,sin));
+              if(spin.sideY<0)y=p.v-p.y+spin.wallY+Math.max(0,-sin);
+            }
+        // Neither half may be drawn below the floor or stack of the column it is over
+            for(const[dx,dy]of[[0,0],[cos,sin]]){
+              const col=Math.round(x+dx);let row=p.y;
+              if(!free(col,row))continue;
+              while(free(col,row+1))row++;
+              y=Math.min(y,row-dy);
+            }
+            const[a,b]=at(x,y);
+            blob(g,a,b,p.c[0],S/2);
+            blob(g,a+cos*S,b+sin*S,p.c[1],S/2);
+          }
+          drawBits();
+          const msg=state==='over'?'Game Over':paused?'Paused':bannerT>0?banner:'';
+          if(msg){
+            g.font='800 32px system-ui';g.textAlign='center';g.lineWidth=6;g.strokeStyle='#1d1b4b';g.fillStyle='#fff';
+            g.strokeText(msg,120,200);g.fillText(msg,120,200);
+          }
+          if(score>best){best=score;try{localStorage.setItem('poshiBest',best)}catch(e){}}
+          $('score').textContent=score;$('best').textContent=best;$('chain').textContent=maxChain;$('garbage').textContent=sent;
+        }
+        function drawNext(){
+          nx.clearRect(0,0,96,140);
+          queue.forEach((c,i)=>{const x=i?60:25,y=i?91:25,r=i?13:17;
+            // Each pair gets its own black box; the two share an edge
+            nx.fillStyle='#000';nx.beginPath();nx.roundRect(x-r-8,y-r-8,2*r+16,4*r+16,12);nx.fill();
+            blob(nx,x,y,c[1],r);blob(nx,x,y+r*2,c[0],r)});
+        }
+        function togglePause(){if(state==='over')return;paused=!paused;$('pause').textContent=paused?'Resume':'Pause'}
+        function act(a){
+          if(a==='pause')return togglePause();
+          if(a==='restart')return reset();
+          if(paused)return;
+          if(a==='undo')return undo();
+          if(state!=='play')return;
+          if(a==='left')move(-1);
+          else if(a==='right')move(1);
+          // Soft dropping onto the floor or stack locks at once; gravity keeps its lock delay
+          else if(a==='soft'){down(true);if(!fits(p.x,p.y+1,p.d)){p.fast=true;lock()}}
+          else if(a==='cw')rotate(1);
+          else if(a==='ccw')rotate(-1);
+          else if(a==='hard'){hardDrop()}
+        }
+        // Own key repeat so movement feels the same on every device
+        const held={};
+        function press(k){
+          release(k);act(k);
+          // DAS 200 ms, ARR 33 ms per column
+          const F=1000/60,rep={left:[200,33],right:[200,33],soft:[40,40]}[k];
+          if(rep)held[k]=setTimeout(function f(){act(k);held[k]=setTimeout(f,rep[1])},rep[0]);
+        }
+        function release(k){clearTimeout(held[k])}
+        const norm=e=>e.key.length===1?e.key.toLowerCase():e.key;
+        const NAMES={left:'Move left',right:'Move right',soft:'Soft drop',hard:'Hard drop',cw:'Rotate right',ccw:'Rotate left',undo:'Undo',pause:'Pause',restart:'New game'};
+        const DEFAULTS={left:['ArrowLeft'],right:['ArrowRight'],soft:['ArrowDown'],hard:[' '],cw:['x','ArrowUp'],ccw:['c'],undo:['z'],pause:['p'],restart:['r']};
+        const copy=()=>JSON.parse(JSON.stringify(DEFAULTS));
+        let binds=copy(),listening=null,wasPaused=false;
+        try{const s=JSON.parse(localStorage.getItem('poshiBinds'));for(const a in NAMES)if(Array.isArray(s?.[a]))binds[a]=s[a];
+          // Keys saved before undo existed: Z now belongs to undo
+          if(s&&!s.undo){for(const a in binds)if(a!=='undo')binds[a]=binds[a].filter(v=>v!=='z');if(!binds.ccw.length&&!Object.values(binds).flat().includes('c'))binds.ccw=['c']}
+        }catch(e){}
+        const actionFor=k=>Object.keys(binds).find(a=>binds[a].includes(k));
+        const label=k=>k===' '?'Space':k.length===1?k.toUpperCase():k.replace(/^Arrow(.*)/,'$1 arrow');
+        function showBinds(){
+          $('binds').replaceChildren(...Object.keys(NAMES).flatMap(a=>{
+            const n=document.createElement('span'),b=document.createElement('button');
+            n.textContent=NAMES[a];
+            b.textContent=listening===a?'Press a key…':binds[a].map(label).join(' / ')||'Not set';
+            b.onclick=()=>{listening=a;$('hint').textContent='Press the new key, or Esc to cancel.';b.blur();showBinds()};
+            return[n,b];
+          }));
+        }
+        function saveBinds(){try{localStorage.setItem('poshiBinds',JSON.stringify(binds))}catch(e){}}
+        addEventListener('keydown',e=>{
+          const k=norm(e);
+          if($('dlg').open){
+            if(!listening)return;
+            e.preventDefault();
+            if(k!=='Escape'&&k!=='Tab'){
+              // A key can only do one thing, so take it from any other action
+              for(const a in binds)binds[a]=binds[a].filter(v=>v!==k);
+              binds[listening]=[k];saveBinds();
+            }
+            listening=null;$('hint').textContent='';showBinds();return;
+          }
+          const a=actionFor(k);
+          if(!a||e.ctrlKey||e.metaKey||e.altKey)return;
+          e.preventDefault();if(!e.repeat)press(a);
+        });
+        addEventListener('keyup',e=>release(actionFor(norm(e))));
+        $('settings').onclick=e=>{
+          e.target.blur();Object.keys(held).forEach(release);
+          wasPaused=paused;if(!paused)togglePause();
+          listening=null;$('hint').textContent='';showBinds();$('dlg').showModal();
+        };
+        $('defaults').onclick=()=>{binds=copy();listening=null;$('hint').textContent='';saveBinds();showBinds()};
+        $('done').onclick=()=>$('dlg').close();
+        $('dlg').onclose=()=>{listening=null;if(!wasPaused&&paused)togglePause();document.activeElement.blur()};
+        addEventListener('blur',()=>Object.keys(held).forEach(release));
+        document.querySelectorAll('#pad button').forEach(b=>{
+          const k=b.dataset.a;
+          b.onpointerdown=e=>{e.preventDefault();press(k)};
+          b.onpointerup=b.onpointerleave=b.onpointercancel=()=>release(k);
+        });
+        function showFall(){$('fall').textContent='Gravity: '+(fallOn?'on':'off');$('fall').setAttribute('aria-pressed',fallOn)}
+        try{fallOn=localStorage.getItem('poshiFall')!=='off'}catch(e){}
+        showFall();
+        $('fall').onclick=e=>{fallOn=!fallOn;timer=0;showFall();try{localStorage.setItem('poshiFall',fallOn?'on':'off')}catch(x){}e.target.blur()};
+        // Optional speed-up as more pairs appear
+        let scaleOn=true;
+        try{scaleOn=localStorage.getItem('poshiScale')!=='off'}catch(e){}
+        function showScale(){$('scale').textContent='Speed up: '+(scaleOn?'on':'off');$('scale').setAttribute('aria-pressed',scaleOn)}
+        showScale();
+        $('scale').onclick=e=>{scaleOn=!scaleOn;showScale();try{localStorage.setItem('poshiScale',scaleOn?'on':'off')}catch(x){}e.target.blur()};
+        $('pause').onclick=e=>{togglePause();e.target.blur()};
+        $('undo').onclick=e=>{act('undo');e.target.blur()};
+        $('restart').onclick=e=>{reset();e.target.blur()};
+        $('colors').onchange=e=>{reset();e.target.blur()};
+        document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused)togglePause()});
+        let last=0;
+        function loop(t){
+          const dt=Math.min(50,t-last);last=t;
+          if(!paused&&state!=='over'){update(dt);if(state==='play')follow(dt)}
+          if(!paused)physics(dt);
+          draw();requestAnimationFrame(loop);
+        }
+        reset();requestAnimationFrame(loop);
+    </script>
 </body>
+
 </html>
