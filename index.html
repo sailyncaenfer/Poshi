@@ -51,6 +51,7 @@
         <aside>
             <button id="pause">Pause</button>
             <button id="restart">New game</button>
+            <button id="mode">Mode: Zen</button>
             <button id="fall" aria-pressed="true">Gravity: on</button>
             <button id="scale" aria-pressed="true">Speed up: on</button>
             <button id="settings">Keybinds</button>
@@ -115,6 +116,14 @@
         <button id="defaults">Reset to defaults</button>
         <button id="done">Done</button>
     </dialog>
+    <dialog id="modes" aria-label="Modes">
+        <h2>Modes</h2>
+        <div style="display:grid;gap:8px;margin-top:12px">
+            <button data-mode="zen">Zen: no pressure, undo any move</button>
+            <button data-mode="survival">Survival: a new row rises every second, no undo</button>
+            <button data-mode="">Cancel</button>
+        </div>
+    </dialog>
     <script>
         const $=id=>document.getElementById(id),cv=$('board'),g=cv.getContext('2d'),nx=$('next').getContext('2d');
         const W=6,H=14,S=40,COL=['#ff5470','#3ddc84','#4aa8ff','#ffd23f','#b56bff'];
@@ -122,7 +131,10 @@
         const CHAIN=[0,8,16,32,64,96,128,160,192,224,256,288,320,352,384,416,448,480,512];
         const CBONUS=[0,0,3,6,12,24];
         let past=[],cur,fallOn=true,grid,p,queue,bag,score,best=0,maxChain,sent,carry,state,timer,made,chain,popping,paused,flip,resets,pendingAC,banner,bannerT=0,nColors;
-        try{best=+localStorage.getItem('poshiBest')||0}catch(e){}
+        let mode='zen',riseTimer=0;
+        try{if(localStorage.getItem('poshiMode')==='survival')mode='survival'}catch(e){}
+        // Each mode keeps its own best score
+        const bestKey=()=>mode==='zen'?'poshiBest':'poshiBestSurvival';
         
         function color(){
           // First three pairs use at most 3 colors
@@ -134,6 +146,9 @@
         const pair=()=>[color(),color()];
         function reset(){
           nColors=+$('colors').value;
+          riseTimer=0;chain=0;
+          try{best=+localStorage.getItem(bestKey())||0}catch(e){best=0}
+          $('mode').textContent='Mode: '+(mode==='zen'?'Zen':'Survival');
           grid=Array.from({length:H},()=>Array(W).fill(null));
           clearPhysics();beams=[];
           bag=[];made=0;queue=[pair(),pair()];
@@ -424,6 +439,30 @@
             if((timer+=dt)>=450){burst(popping);popping.forEach(([x,y])=>{grid[y][x]=null;springs.delete(y*W+x)});gravity();state='fall';timer=0}
           }
         }
+        // Survival: push a random row up from the bottom
+        function rise(){
+          grid.shift();
+          const row=Array(W).fill(null);grid.push(row);
+          // A new row never makes a group of four by itself
+          for(let x=0;x<W;x++){
+            const colors=[...Array(nColors).keys()].sort(()=>Math.random()-.5);
+            for(const c of colors){row[x]=c;if(!groups().length)break}
+          }
+          // Wobble and pending impacts move up with their blobs
+          springs=new Map([...springs].filter(([k])=>k>=W).map(([k,q])=>[k-W,q]));
+          pending=pending.filter(h=>h.k>=W).map(h=>({...h,k:h.k-W}));
+          // Push the falling pair up if the stack reached it
+          if(!fits(p.x,p.y,p.d)){p.y--;p.v=Math.min(p.v,p.y);spin=null}
+          if(!fits(p.x,p.y+1,p.d)&&!p.grounded)timer=0;
+          // A pair pushed completely off the top locks there; only spawn() ends the game
+          if(Math.max(p.y,p.y+DIR[p.d][1])<2)lock();
+        }
+        function survive(dt){
+          // The clock stops while a chain is popping and settling
+          if(state==='over'||state==='pop'||(state==='fall'&&chain))return;
+          riseTimer=Math.min(1000,riseTimer+dt);
+          if(riseTimer>=1000&&state==='play'){riseTimer=0;rise()}
+        }
         function blob(c,x,y,col,r){
           c.fillStyle=COL[col];c.beginPath();c.arc(x,y,r,0,7);c.fill();
         }
@@ -499,8 +538,10 @@
             g.font='800 32px system-ui';g.textAlign='center';g.lineWidth=6;g.strokeStyle='#1d1b4b';g.fillStyle='#fff';
             g.strokeText(msg,120,200);g.fillText(msg,120,200);
           }
-          if(score>best){best=score;try{localStorage.setItem('poshiBest',best)}catch(e){}}
+          if(score>best){best=score;try{localStorage.setItem(bestKey(),best)}catch(e){}}
           $('score').textContent=score;$('best').textContent=best;$('chain').textContent=maxChain;$('garbage').textContent=sent;
+          // Zen shows Undo after a game over, even on desktop
+          $('undo').style.display=mode==='survival'?'none':state==='over'?'block':'';
         }
         function drawNext(){
           nx.clearRect(0,0,96,140);
@@ -514,7 +555,7 @@
           if(a==='pause')return togglePause();
           if(a==='restart')return reset();
           if(paused)return;
-          if(a==='undo')return undo();
+          if(a==='undo'){if(mode==='zen')undo();return}
           if(state!=='play')return;
           if(a==='left')move(-1);
           else if(a==='right')move(1);
@@ -556,6 +597,7 @@
         function saveBinds(){try{localStorage.setItem('poshiBinds',JSON.stringify(binds))}catch(e){}}
         addEventListener('keydown',e=>{
           const k=norm(e);
+          if($('modes').open)return;
           if($('dlg').open){
             if(!listening)return;
             e.preventDefault();
@@ -579,6 +621,21 @@
         $('defaults').onclick=()=>{binds=copy();listening=null;$('hint').textContent='';saveBinds();showBinds()};
         $('done').onclick=()=>$('dlg').close();
         $('dlg').onclose=()=>{listening=null;if(!wasPaused&&paused)togglePause();document.activeElement.blur()};
+        let pausedBefore=false;
+        $('mode').onclick=e=>{
+          e.target.blur();Object.keys(held).forEach(release);
+          pausedBefore=paused;if(!paused)togglePause();
+          $('modes').showModal();
+        };
+        document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>{
+          const next=b.dataset.mode;
+          $('modes').close();
+          if(!next||next===mode)return;
+          mode=next;pausedBefore=false;
+          try{localStorage.setItem('poshiMode',mode)}catch(e){}
+          reset();
+        });
+        $('modes').onclose=()=>{if(!pausedBefore&&paused)togglePause();document.activeElement.blur()};
         addEventListener('blur',()=>Object.keys(held).forEach(release));
         document.querySelectorAll('#pad button').forEach(b=>{
           const k=b.dataset.a;
@@ -603,7 +660,7 @@
         let last=0;
         function loop(t){
           const dt=Math.min(50,t-last);last=t;
-          if(!paused&&state!=='over'){update(dt);if(state==='play')follow(dt)}
+          if(!paused&&state!=='over'){update(dt);if(mode==='survival')survive(dt);if(state==='play')follow(dt)}
           if(!paused)physics(dt);
           draw();requestAnimationFrame(loop);
         }
