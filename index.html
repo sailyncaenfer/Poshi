@@ -53,10 +53,7 @@
         <aside>
             <button id="pause">Pause</button>
             <button id="restart">New game</button>
-            <button id="mode">Mode: Zen</button>
-            <button id="fall" aria-pressed="true">Gravity: on</button>
-            <button id="scale" aria-pressed="true">Speed up: on</button>
-            <button id="settings">Keybinds</button>
+            <button id="menuOpen" style="font-size:12px;padding:4px">Settings</button>
             <button id="undo">Undo</button>
         </aside>
         <div class="frame">
@@ -65,18 +62,11 @@
         <aside>
             <canvas id="next" width="96" height="140" aria-label="Next pairs"></canvas>
             <div class="stats">
-            <div><span id="scoreName">Score</span><b id="score">0</b></div>
-            <div>Best<b id="best">0</b></div>
-            <div>Chain<b id="chain">0</b></div>
-            <div>Garbage<b id="garbage">0</b></div>
+                <div><span id="scoreName">Score</span><b id="score">0</b></div>
+                <div>Best<b id="best">0</b></div>
+                <div>Chain<b id="chain">0</b></div>
+                <div>Garbage<b id="garbage">0</b></div>
             </div>
-            <label>Colors
-                <select id="colors">
-                    <option>3</option>
-                    <option selected>4</option>
-                    <option>5</option>
-                </select>
-            </label>
         </aside>
     </main>
     <div id="pad">
@@ -113,6 +103,23 @@
             </svg>
         </button>
     </div>
+    <dialog id="menu" aria-label="Settings" style="width:min(220px,92vw)">
+        <h2>Settings</h2>
+        <div style="display:grid;gap:8px;margin-top:12px">
+            <button id="mode">Mode: Zen</button>
+            <button id="fall" aria-pressed="true">Gravity: on</button>
+            <button id="scale" aria-pressed="true">Speed up: on</button>
+            <button id="settings">Keybinds</button>
+            <label>Colors
+                <select id="colors">
+                    <option>3</option>
+                    <option selected>4</option>
+                    <option>5</option>
+                </select>
+            </label>
+            <button id="menuClose">Done</button>
+        </div>
+    </dialog>
     <dialog id="dlg" aria-label="Keybinds">
         <h2>Keybinds</h2>
         <div id="binds"></div>
@@ -123,27 +130,28 @@
     <dialog id="modes" aria-label="Modes">
         <h2>Modes</h2>
         <div style="display:grid;gap:8px;margin-top:12px">
-            <button data-mode="zen">Zen: no pressure, undo any move</button>
-            <button data-mode="survival">Survival: a new row rises every second, no undo</button>
+            <button data-mode="zen">Zen</button>
+            <button data-mode="survival">Survival</button>
             <button data-mode="">Cancel</button>
         </div>
     </dialog>
     <script>
         const $=id=>document.getElementById(id),cv=$('board'),g=cv.getContext('2d'),nx=$('next').getContext('2d');
-        const W=6,S=40,COL=['#ff5470','#3ddc84','#4aa8ff','#ffd23f','#b56bff'];
+        const W=6,S=40,COL=['#ff5470','#3ddc84','#4aa8ff','#ffd23f','#b56bff','#9a9aa8']; // last one is gray garbage
+        let dropPts=0;
         // Height grows with the stack; the bottom 12 rows are visible
         let H=14;
         const hid=()=>H-12;
         const DIR=[[0,-1],[1,0],[0,1],[-1,0]];
         const CHAIN=[0,8,16,32,64,96,128,160,192,224,256,288,320,352,384,416,448,480,512];
         const CBONUS=[0,0,3,6,12,24];
-        let past=[],cur,fallOn=true,grid,p,queue,bag,score,best=0,maxChain,sent,carry,state,timer,made,chain,popping,paused,flip,resets,pendingAC,banner,bannerT=0,nColors;
+        let halted=false,clock=0,born=Date.now(),past=[],cur,fallOn=true,grid,p,queue,bag,score,best=0,maxChain,sent,carry,state,timer,made,chain,popping,paused,flip,resets,pendingAC,banner,bannerT=0,nColors;
         let mode='zen',riseTimer=0,rows=0,riseAt=-1e4,carried=false;
         // How far (in rows) the drawing still has to rise, with a small overshoot
         const lift=()=>{const u=Math.min(1,(performance.now()-riseAt)/260)-1;return -2.7*u**3-1.7*u*u};
         try{if(localStorage.getItem('poshiMode')==='survival')mode='survival'}catch(e){}
         // Each mode keeps its own best score
-        const bestKey=()=>mode==='zen'?'poshiBest':'poshiBestRows';
+        const bestKey=()=>window.VS?'poshiVsBest':mode==='zen'?'poshiBest':'poshiBestRows';
         
         function color(){
           // First three pairs use at most 3 colors
@@ -155,6 +163,7 @@
         const pair=()=>[color(),color()];
         function reset(){
           nColors=+$('colors').value;
+          halted=false;clock=0;born=Date.now();
           riseTimer=0;chain=0;rows=0;riseAt=-1e4;
           $('scoreName').textContent=mode==='zen'?'Score':'Rows';
           try{best=+localStorage.getItem(bestKey())||0}catch(e){best=0}
@@ -163,7 +172,7 @@
           grid=Array.from({length:H},()=>Array(W).fill(null));
           clearPhysics();beams=[];
           bag=[];made=0;queue=[pair(),pair()];
-          past=[];score=maxChain=sent=carry=0;pendingAC=false;paused=false;banner='';bannerT=0;
+          dropPts=0;past=[];score=maxChain=sent=carry=0;pendingAC=false;paused=false;banner='';bannerT=0;
           $('pause').textContent='Pause';
           spawn();
         }
@@ -179,6 +188,7 @@
         function spawn(){
           // Drop extra rows once they're empty again
           while(H>14&&grid[0].every(v=>v===null)){grid.shift();H--;shiftKeys(-W)}
+          if(halted){state='done';return} // the match is decided
           if(grid[hid()][2]!==null){state='over';return}
           const c=queue.shift();queue.push(pair());
           // Remember everything as this pair appears, for undo
@@ -236,7 +246,7 @@
           bump();
         }
         function down(soft){
-          if(fits(p.x,p.y+1,p.d)){p.y++;if(spin)spin.sideY=0;p.fast=!!soft;timer=0;if(soft)score++;return true}
+          if(fits(p.x,p.y+1,p.d)){p.y++;if(spin)spin.sideY=0;p.fast=!!soft;timer=0;if(soft){score++;dropPts++}return true}
           return false;
         }
         function lock(){
@@ -406,7 +416,7 @@
           const seen=new Set(),out=[];
           for(let y=0;y<H;y++)for(let x=0;x<W;x++){
             const c=grid[y][x];
-            if(c===null||seen.has(y*W+x))continue;
+            if(c===null||c===5||seen.has(y*W+x))continue;
             const cells=[[x,y]];seen.add(y*W+x);
             for(let i=0;i<cells.length;i++)for(const[dx,dy]of DIR){
               const a=cells[i][0]+dx,b=cells[i][1]+dy;
@@ -420,6 +430,7 @@
           const gs=groups();
           if(!gs.length){
             if(chain&&grid.every(r=>r.every(v=>v===null))){pendingAC=true;score+=2100;say('All Clear')}
+            if(window.vsTurnEnd?.())return;
             spawn();return;
           }
           chain++;maxChain=Math.max(maxChain,chain);
@@ -428,15 +439,21 @@
           const mult=Math.min(999,Math.max(1,CHAIN[Math.min(chain,19)-1]+CBONUS[new Set(gs.map(q=>q.c)).size]+gb));
           const pts=10*cells.length*mult;
           score+=pts;
-          // 70 points per garbage blob; an earlier all clear adds 30
-          carry+=pts;let n=Math.floor(carry/70);carry%=70;
-          if(pendingAC){n+=30;pendingAC=false}
+          // 350 points per garbage blob; an earlier all clear adds 18
+          const cost=window.vsCost?.()||350;
+          carry+=pts+(window.VS?dropPts:0);dropPts=0;let n=Math.floor(carry/cost);carry%=cost;
+          if(!n){n=1;carry=0} // every chain step sends at least 1
+          if(pendingAC){n+=18;pendingAC=false}
           sent+=n;
           say(chain+' chain!');
-          popping=cells;state='pop';timer=0;
+          // Gray blobs clear when something pops right next to them
+          const gray=new Map();
+          for(const[x,y]of cells)for(const[dx,dy]of DIR)if(grid[y+dy]?.[x+dx]===5)gray.set((y+dy)*W+x+dx,[x+dx,y+dy]);
+          popping=[...cells,...gray.values()];state='pop';timer=0;
         }
         function say(t){banner=t;bannerT=900}
-        const fallSpeed=()=>scaleOn?Math.max(120,800-Math.floor(made/20)*60):800; // ms per row
+        // Speeds up every 30 s, so both sides of a match stay in step
+        const fallSpeed=()=>scaleOn?Math.max(120,800-Math.floor((window.VS?Date.now()-born:clock)/30000)*60):800; // ms per row
         // p.v is the drawn row. It catches up at soft drop speed (40 ms per row), never jumping down
         function follow(dt){
           const to=p.y+(fallOn&&fits(p.x,p.y+1,p.d)?Math.min(1,timer/fallSpeed()):0);
@@ -523,8 +540,8 @@
             const d=off(x,y),[a,top]=at(x,y),low=sink(x,y),b=top-d*S+low;
             g.fillStyle=COL[c];
             const q=squash(x,y);
-            if(x<W-1&&grid[y][x+1]===c&&off(x+1,y)===d)bridge(a,b,false,q,squash(x+1,y),sink(x+1,y)-low);
-            if(y<H-1&&grid[y+1][x]===c&&off(x,y+1)===d)bridge(a,b,true,q,squash(x,y+1),sink(x,y+1)-low);
+            if(c!==5&&x<W-1&&grid[y][x+1]===c&&off(x+1,y)===d)bridge(a,b,false,q,squash(x+1,y),sink(x+1,y)-low);
+            if(c!==5&&y<H-1&&grid[y+1][x]===c&&off(x,y+1)===d)bridge(a,b,true,q,squash(x,y+1),sink(x,y+1)-low);
             // Squash and stretch about the bottom of the blob
             g.save();g.translate(a,b+S/2);g.scale(1/(1-q),1-q);g.translate(-a,-b-S/2);
             blob(g,a,b,c,S/2);
@@ -583,6 +600,10 @@
         }
         function togglePause(){if(state==='over')return;paused=!paused;$('pause').textContent=paused?'Resume':'Pause'}
         function act(a){
+          // In a versus match the restart key means rematch
+          if(a==='restart'&&window.VS)return parent.postMessage({restart:true},'*');
+          if(a==='restart'&&window.vsOpen)return window.rematch();
+          if(halted||window.vsOpen||(window.VS&&['pause','restart','undo'].includes(a)))return;
           if(a==='pause')return togglePause();
           if(a==='restart')return reset();
           if(paused)return;
@@ -639,6 +660,7 @@
             }
             listening=null;$('hint').textContent='';showBinds();return;
           }
+          if($('menu').open)return;
           const a=actionFor(k);
           if(!a||e.ctrlKey||e.metaKey||e.altKey)return;
           e.preventDefault();if(!e.repeat)press(a);
@@ -652,6 +674,14 @@
         $('defaults').onclick=()=>{binds=copy();listening=null;$('hint').textContent='';saveBinds();showBinds()};
         $('done').onclick=()=>$('dlg').close();
         $('dlg').onclose=()=>{listening=null;if(!wasPaused&&paused)togglePause();document.activeElement.blur()};
+        let menuPaused=false;
+        $('menuOpen').onclick=e=>{
+          e.target.blur();Object.keys(held).forEach(release);
+          menuPaused=paused;if(!paused)togglePause();
+          $('menu').showModal();
+        };
+        $('menuClose').onclick=()=>$('menu').close();
+        $('menu').onclose=()=>{if(!menuPaused&&paused)togglePause();document.activeElement.blur()};
         let pausedBefore=false;
         $('mode').onclick=e=>{
           e.target.blur();Object.keys(held).forEach(release);
@@ -661,7 +691,9 @@
         document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>{
           const next=b.dataset.mode;
           $('modes').close();
-          if(!next||next===mode)return;
+          if(!next)return;
+          $('menu').close();
+          if(next===mode)return;
           mode=next;pausedBefore=false;
           try{localStorage.setItem('poshiMode',mode)}catch(e){}
           reset();
@@ -686,16 +718,283 @@
         $('pause').onclick=e=>{togglePause();e.target.blur()};
         $('undo').onclick=e=>{act('undo');e.target.blur()};
         $('restart').onclick=e=>{reset();e.target.blur()};
-        $('colors').onchange=e=>{reset();e.target.blur()};
+        $('colors').onchange=e=>{reset();$('menu').close();e.target.blur()};
         document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused)togglePause()});
         let last=0;
         function loop(t){
           const dt=Math.min(50,t-last);last=t;
-          if(!paused&&state!=='over'){update(dt);if(mode==='survival')survive(dt);if(state==='play')follow(dt)}
+          if(!paused&&state!=='over'){clock+=dt;update(dt);if(mode==='survival')survive(dt);if(state==='play')follow(dt)}
           if(!paused)physics(dt);
           draw();requestAnimationFrame(loop);
         }
         reset();requestAnimationFrame(loop);
+    </script>
+    <script>
+        const think=(()=>{
+        const DX=[0,1,0,-1],CH=[0,8,16,32,64,96,128,160,192,224,256,288,320,352,384,416,448,480,512],CB=[0,0,3,6,12,24];
+        const MOVES=[];for(let x=0;x<6;x++)for(let d=0;d<4;d++)if(x+DX[d]>=0&&x+DX[d]<6)MOVES.push([x,d]);
+        const copy=c=>c.map(a=>a.slice());
+        const seen=new Int32Array(1024);let stamp=0;
+        function fire(c){
+          let chain=0,score=0,cleared=0;
+          for(;;){
+            const kill=[],cols=new Set();let gb=0;stamp++;
+            for(let x=0;x<6;x++)for(let y=0;y<c[x].length;y++){
+              if(seen[x+y*6]===stamp)continue;
+              const v=c[x][y];if(v===5)continue;const q=[x+y*6];seen[q[0]]=stamp;
+              for(let i=0;i<q.length;i++){const a=q[i]%6,b=q[i]/6|0;
+                for(const[u,w]of[[a-1,b],[a+1,b],[a,b-1],[a,b+1]])
+                  if(u>=0&&u<6&&c[u][w]===v&&seen[u+w*6]!==stamp){seen[u+w*6]=stamp;q.push(u+w*6)}}
+              if(q.length>=4){for(const k of q)kill[k]=true;cols.add(v);gb+=q.length===4?0:q.length>10?10:q.length-3}
+            }
+            const n=kill.filter(Boolean).length;
+            if(!n)return{chain,score,cleared};
+            for(let k=0,len=kill.length;k<len;k++)if(kill[k]){const a=k%6,b=k/6|0;
+              for(const[u,w]of[[a-1,b],[a+1,b],[a,b-1],[a,b+1]])if(u>=0&&u<6&&c[u][w]===5)kill[u+w*6]=true}
+            chain++;cleared+=n;
+            score+=10*n*Math.min(999,Math.max(1,CH[Math.min(chain,19)-1]+CB[cols.size]+gb));
+            for(let x=0;x<6;x++)c[x]=c[x].filter((v,y)=>!kill[x+y*6]);
+          }
+        }
+        function place(c,pair,[x,d]){
+          const x2=x+DX[d];
+          for(let i=Math.min(2,x,x2);i<=Math.max(2,x,x2);i++)if(c[i].length>11)return null;
+          const n=copy(c);
+          if(d===2){n[x].push(pair[1],pair[0])}else{n[x].push(pair[0]);n[x2].push(pair[1])}
+          return n;
+        }
+        // Longest chain that one or two more blobs could set off
+        function potential(c){
+          let best=0;
+          for(let x=0;x<6;x++){
+            const h=c[x].length;if(h>11)continue;
+            const near=new Set([c[x][h-1],c[x-1]?.[h],c[x+1]?.[h]]);near.delete(undefined);near.delete(5);
+            for(const v of near){const n=copy(c);n[x].push(v,v);const r=fire(n);
+              if(r.chain)best=Math.max(best,r.chain*r.chain*100+r.score/20)}
+          }
+          return best;
+        }
+        function value(c,surv,limit,shape){
+          let conn=0,total=0,high=0;
+          for(let x=0;x<6;x++){const h=c[x].length;total+=h;high+=Math.max(0,h-(surv?7:9))**2;
+            for(let y=0;y<h;y++){if(c[x][y]===5)continue;if(c[x][y]===c[x][y-1])conn++;if(x<5&&c[x][y]===c[x+1][y])conn++}}
+          let uneven=0;for(let x=0;x<6;x++)uneven+=Math.abs(c[x].length-total/6-(shape?[2,0,-2,-2,0,2][x]:0)); // solo: build a U
+          const base=conn*10-high*50-uneven*6-c[2].length*(surv?30:8);
+          // Keep headroom in the spawn column
+          return base-(surv?total*60:0)-Math.max(0,c[2].length-limit)**2*600;
+        }
+        function think({cols,pairs,colors,mode,light,foe,incoming=0}){
+          const survival=mode==='survival';
+          const total=cols.reduce((s,a)=>s+a.length,0);
+          const danger=Math.max(cols[1].length,cols[2].length,cols[3].length)>=10||total>=54;
+          const urgent=incoming>=6,attack=(foe||0)>=8;
+          const vsTarget=urgent||attack?2:(foe||0)<=5&&total<48?8:5;
+          const surv=survival||danger,target=light?vsTarget:colors===3?11:colors===4?9:7;
+          // Leave more room when garbage is waiting
+          const limit=(survival?8:9)-Math.min(3,Math.ceil(incoming/6));
+          const sum=new Map(),until=Date.now()+(light?40:survival?90:350);
+          for(let s=0;s<3&&(!s||Date.now()<until);s++){
+            const seq=[...pairs];while(seq.length<5)seq.push([Math.random()*colors|0,Math.random()*colors|0]);
+            let beam=[{c:cols,acc:0,first:null}];const best=new Map();
+            seq.forEach((pair,depth)=>{
+              const next=[];
+              for(const node of beam)for(const m of MOVES){
+                const c=place(node.c,pair,m);if(!c)continue;
+                const r=fire(c);if(c[2].length>11)continue;
+                let gain=0;
+                if(r.chain)gain=surv?r.cleared*80+r.chain*r.chain*100:r.chain>=target?r.score/2:-300-r.cleared*20;
+                if(r.chain&&light){const sends=Math.max(r.chain,r.score/350);
+                  gain+=Math.min(sends,incoming)*60*Math.max(0,1-depth*.3)+(attack?sends*30:0)}
+                const acc=node.acc+gain*(1-depth*.05),first=node.first??m;
+                next.push({c,acc,first,v:acc+value(c,surv,limit,!light)});
+              }
+              next.sort((a,b)=>b.v-a.v);
+              beam=next.slice(0,survival||light?36:130);
+              for(const n of beam)n.v+=potential(n.c)*(surv?.15:1);
+              beam.sort((a,b)=>b.v-a.v);beam=beam.slice(0,survival||light?18:70);
+              // Remember how far each opening move got
+              for(const n of beam){const k=n.first.join(),old=best.get(k);if(!old||depth>old.depth||(depth===old.depth&&n.v>old.v))best.set(k,{depth,v:n.v})}
+            });
+            for(const[k,b]of best)sum.set(k,(sum.get(k)||0)+b.v-(seq.length-1-b.depth)*1e5+1e7);
+          }
+          const top=[...sum].sort((a,b)=>b[1]-a[1])[0];
+          if(top)return top[0].split(',').map(Number);
+          // Nothing is safe: take whatever leaves the spawn column lowest
+          let out=[2,0],low=1e9;
+          for(const m of MOVES){const c=place(cols,pairs[0],m);if(!c)continue;fire(c);if(c[2].length<low){low=c[2].length;out=m}}
+          return out;
+        }
+        return think;
+        })();
+    </script>
+    <script>
+        (()=>{
+          let on=!!window.VS&&VS.ai,fast=false,piece=null,target=null,id=0,seenRows=0,replans=0,steps=0;
+          const button=(text,fn)=>{const b=document.createElement('button');b.textContent=text;$('menuOpen').after(b);b.onclick=()=>{fn(b);b.blur()};return b};
+          function ask(){
+            target=null;seenRows=rows;
+            const cols=Array.from({length:W},(_,x)=>{const a=[];for(let y=H-1;y>=0&&grid[y][x]!==null;y--)a.push(grid[y][x]);return a});
+            const mine=++id,job={cols,pairs:[p.c,...queue],colors:nColors,mode,light:!!window.VS,...window.vsInfo?.()};
+            // Let the new pair be drawn before thinking
+            setTimeout(()=>{if(mine===id)target=think(job)},30);
+          }
+          // Used when the AI can't reach its target: don't drop onto the spawn point
+          function bail(){
+            const height=x=>{let y=0;while(y<H&&grid[y][x]===null)y++;return H-y};
+            const dies=()=>height(2)+[p.x,p.x+DIR[p.d][0]].filter(x=>x===2).length>=12;
+            if(dies())for(const key of height(1)<=height(3)?['left','right','right']:['right','left','left']){
+              act(key);if(!p)return;if(!dies())break;
+            }
+            act('hard');
+          }
+          function step(){
+            if(!on||paused||state!=='play'||!p)return;
+            if(p!==piece){piece=p;replans=steps=0;ask();return}
+            if(!target)return;
+            // A row rose while thinking or moving: look again
+            if(rows!==seenRows&&replans<1){replans++;ask();return}
+            const quick=fast||mode==='survival';
+            for(let i=quick?12:1;i>0&&p===piece;i--){
+              const[x,d]=target;
+              if(++steps>14)bail();
+              else if(p.d!==d)act(d===3?'ccw':'cw');
+              else if(p.x!==x){const was=p.x;act(x<p.x?'left':'right');if(p&&p.x===was)bail()}
+              else act('hard');
+            }
+          }
+          (function tick(){step();setTimeout(tick,fast||mode==='survival'?16:90)})();
+        })();
+    </script>
+    <script>
+        if(window.VS)(()=>{
+          const style=document.createElement('style');
+          style.textContent='main>aside:first-child,#colors,label{display:none!important}'+(VS.ai?'#pad{display:none!important}':'');
+          document.head.append(style);
+          const bar=document.createElement('div');bar.setAttribute('role','status');
+          bar.style.cssText='border:2px solid var(--ink);padding:4px 12px;font-size:16px;white-space:nowrap';
+          document.querySelector('main').before(bar);
+          let blocked=0,blockedUntil=0,shown='';
+          function showIncoming(){
+            const n=Math.floor(incoming/6);
+            const extra=incoming%6;
+            let text=incoming?'\u26A0 '+n+(n===1?' row':' rows')+(extra?' + '+extra:'')+' incoming':'No garbage incoming';
+            if(Date.now()<blockedUntil)text+=' (blocked '+blocked+')';
+            if(text===shown)return;
+            shown=text;bar.textContent=text;
+            bar.style.background=incoming?'#c4163c':'transparent';bar.style.color=incoming?'#fff':'var(--ink)';
+          }
+          mode='zen';$('colors').value=VS.colors;reset();$('scoreName').textContent='Score';
+          let last=0,incoming=0,held=0,attacking=false,dropped=false,done=false,foe=0,told=-1;
+          window.vsInfo=()=>({foe,incoming});
+          addEventListener('message',e=>{
+            if(e.data.garbage){incoming+=e.data.garbage;held+=e.data.garbage}
+            if(e.data.release)held=0;
+            if('foe' in e.data)foe=e.data.foe;
+            if(e.data.stop){done=true;halted=true;Object.keys(held).forEach(k=>clearTimeout(held[k]))}
+          });
+          document.addEventListener('visibilitychange',()=>{if(!document.hidden&&paused&&!done)togglePause()});
+          // Puyo Puyo Tsu margin time: garbage gets cheaper after 96 seconds
+          const began=Date.now();
+          window.vsCost=()=>{const t=(Date.now()-began)/1000;return 5*(t<96?70:Math.max(1,Math.floor(52/2**Math.min(13,Math.floor((t-96)/16)))))};
+          // End of a turn: release my attack, then drop whatever is queued against me (5 rows at most)
+          window.vsTurnEnd=()=>{
+            if(attacking){attacking=false;parent.postMessage({release:true},'*')}
+            if(dropped){dropped=false;return false}
+            const n=Math.min(30,incoming-held);
+            if(n<=0)return false;
+            incoming-=n;dropped=true;
+            const cols=[...Array(W).keys()].sort(()=>Math.random()-.5);
+            const count=Array(W).fill(Math.floor(n/W));
+            for(let i=0;i<n%W;i++)count[cols[i]]++;
+            const height=x=>{let y=0;while(y<H&&grid[y][x]===null)y++;return H-y};
+            while(count.some((k,x)=>height(x)+k>H))grow();
+            for(let x=0;x<W;x++)for(let i=0,h=height(x);i<count[x];i++){
+              const y=H-1-h-i,d=y-(hid()-1-i);
+              grid[y][x]=5;if(d>0)drop.set(y*W+x,{d,v:.004});
+            }
+            state='fall';timer=0;return true;
+          };
+          setInterval(()=>{
+            if(done)return;
+            // Tell the other side how tall this stack is around the spawn point
+            if(state==='play'){
+              let high=0;for(let x=1;x<4;x++){let y=0;while(y<H&&grid[y][x]===null)y++;high=Math.max(high,H-y)}
+              if(high!==told){told=high;parent.postMessage({foe:high},'*')}
+            }
+            if(sent>last){
+              let out=sent-last;last=sent;
+              const cancel=Math.min(out,incoming);const rowsBefore=Math.floor(incoming/6);incoming-=cancel;out-=cancel;
+              const saved=rowsBefore-Math.floor(incoming/6);
+              if(saved){blocked=(Date.now()<blockedUntil?blocked:0)+saved;blockedUntil=Date.now()+1500} // your attack blocks theirs first
+              held=Math.min(held,incoming);
+              if(out){attacking=true;parent.postMessage({garbage:out},'*')}
+            }
+            showIncoming();
+            if(state==='over'){done=true;parent.postMessage({over:true},'*')}
+          },16);
+        })();
+    </script>
+    <script>
+        if(!window.VS){const CHILD="\u003c!doctype html>\n\u003chtml lang=\"en\">\n\n\u003chead>\n    \u003cmeta charset=\"utf-8\">\n    \u003cmeta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n    \u003ctitle>Poshi\u003c/title>\n    \u003cmeta name=\"claude:search\" content=\"Poshi is a falling-pair puzzle game. Match four or more same-colored blobs and build chains for points. Playable with keyboard or touch buttons.\">\n    \u003cstyle>\n        :root{--bg:#f4f4f6;--ink:#222230;--well:#232330;--btn:#fff;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}\n        @media (prefers-color-scheme:dark){:root:not([data-theme=\"light\"]){--bg:#17171d;--ink:#ececf2;--well:#08080c;--btn:#26262f;color-scheme:dark}}\n        :root[data-theme=\"dark\"]{--bg:#17171d;--ink:#ececf2;--well:#08080c;--btn:#26262f;color-scheme:dark}\n        *{box-sizing:inherit;margin:0;-webkit-tap-highlight-color:transparent}\n        body{background:var(--bg);color:var(--ink);font:700 14px ui-rounded,\"Nunito\",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px}\n        main{display:flex;gap:8px;align-items:flex-start}\n        #board{display:block;outline:1px solid #fff;width:min(34vh,300px,100vw - 236px);height:auto;aspect-ratio:1/2;touch-action:none;background:var(--well)}\n        .frame{padding:4px;background:var(--well)}\n        .stats div{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;font-size:12px;line-height:1.5}\n        .stats b{font-size:14px;margin-left:auto}\n        aside{width:88px;display:flex;flex-direction:column;gap:8px}\n        #next{width:88px}\n        b{display:block;font-size:20px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}\n        button{border-radius:0;font:inherit;color:var(--ink);background:var(--btn);border:2px solid var(--ink);padding:8px;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}\n        select{font:inherit;width:100%;color:var(--ink);background:var(--btn);border:2px solid var(--ink);border-radius:0;padding:4px}\n        /* Touch controls: only on devices whose main pointer is a finger */\n        #pad,#undo{display:none}\n        @media (pointer:coarse){\n        #undo{display:block}\n        #pad{display:grid;grid-template-columns:repeat(5,1fr);grid-template-areas:\". . . soft hard\" \"left right . ccw cw\";column-gap:1.3%;row-gap:12px;width:min(520px,100% - 20px);position:fixed;left:0;right:0;margin:0 auto;bottom:calc(10px + env(safe-area-inset-bottom,0px))}\n        /* Keep the game clear of the pinned buttons */\n        :root{--pad:calc(min(100vw - 20px,520px)*.39 + 12px)}\n        body{padding-bottom:calc(var(--pad) + 20px)}\n        #board{width:max(110px,min(34vh,300px,100vw - 236px,(100dvh - var(--pad) - 48px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))/2))}\n        }\n        #pad button{aspect-ratio:1;min-width:0;padding:0;background:#365264;border:2px solid #666;touch-action:none;-webkit-touch-callout:none}\n        #pad svg{display:block;width:100%;height:100%;fill:none;stroke:#000;stroke-width:10;pointer-events:none}\n        #pad .tip{fill:#000;stroke-width:3}\n        [data-a=\"left\"]{grid-area:left}\n        [data-a=\"right\"]{grid-area:right}\n        [data-a=\"soft\"]{grid-area:soft}\n        [data-a=\"hard\"]{grid-area:hard}\n        [data-a=\"ccw\"]{grid-area:ccw}\n        [data-a=\"cw\"]{grid-area:cw}\n        p{max-width:360px;text-align:center;font-weight:500}\n        dialog{border-radius:0;margin:auto;background:var(--bg);color:var(--ink);border:2px solid var(--ink);padding:16px;width:min(320px,92vw)}\n        dialog::backdrop{background:#0008}\n        #binds{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin:12px 0}\n    \u003c/style>\n\u003c/head>\n\n\u003cbody>\n    \u003cmain>\n        \u003caside>\n            \u003cbutton id=\"pause\">Pause\u003c/button>\n            \u003cbutton id=\"restart\">New game\u003c/button>\n            \u003cbutton id=\"menuOpen\" style=\"font-size:12px;padding:4px\">Settings\u003c/button>\n            \u003cbutton id=\"undo\">Undo\u003c/button>\n        \u003c/aside>\n        \u003cdiv class=\"frame\">\n            \u003ccanvas id=\"board\" width=\"240\" height=\"480\" aria-label=\"Game board\">\u003c/canvas>\n        \u003c/div>\n        \u003caside>\n            \u003ccanvas id=\"next\" width=\"96\" height=\"140\" aria-label=\"Next pairs\">\u003c/canvas>\n            \u003cdiv class=\"stats\">\n            \u003cdiv>\u003cspan id=\"scoreName\">Score\u003c/span>\u003cb id=\"score\">0\u003c/b>\u003c/div>\n            \u003cdiv>Best\u003cb id=\"best\">0\u003c/b>\u003c/div>\n            \u003cdiv>Chain\u003cb id=\"chain\">0\u003c/b>\u003c/div>\n            \u003cdiv>Garbage\u003cb id=\"garbage\">0\u003c/b>\u003c/div>\n            \u003c/div>\n        \u003c/aside>\n    \u003c/main>\n    \u003cdiv id=\"pad\">\n        \u003cbutton data-a=\"left\" aria-label=\"Move left\">\n            \u003csvg viewBox=\"0 0 100 100\" aria-hidden=\"true\">\n                \u003cpath d=\"M61 26 37 50l24 24\" />\n            \u003c/svg>\n        \u003c/button>\n        \u003cbutton data-a=\"right\" aria-label=\"Move right\">\n            \u003csvg viewBox=\"0 0 100 100\" aria-hidden=\"true\">\n                \u003cpath d=\"M39 26 63 50 39 74\" />\n            \u003c/svg>\n        \u003c/button>\n        \u003cbutton data-a=\"soft\" aria-label=\"Soft drop\">\n            \u003csvg viewBox=\"0 0 100 100\" aria-hidden=\"true\">\n                \u003cpath d=\"M50 21v48M26 47l24 24 24-24\" />\n            \u003c/svg>\n        \u003c/button>\n        \u003cbutton data-a=\"hard\" aria-label=\"Hard drop\">\n            \u003csvg viewBox=\"0 0 100 100\" aria-hidden=\"true\">\n                \u003cpath d=\"M50 21v39M32 45l18 18 18-18M22 72h56\" />\n            \u003c/svg>\n        \u003c/button>\n        \u003cbutton data-a=\"ccw\" aria-label=\"Rotate left\">\n            \u003csvg viewBox=\"0 0 100 100\" aria-hidden=\"true\">\n                \u003cpath d=\"M45 75c13 0 22-11 22-24S57 30 45 30\" />\n                \u003cpath class=\"tip\" d=\"M31 30 48 19v22z\" />\n            \u003c/svg>\n        \u003c/button>\n        \u003cbutton data-a=\"cw\" aria-label=\"Rotate right\">\n            \u003csvg viewBox=\"0 0 100 100\" aria-hidden=\"true\">\n                \u003cpath d=\"M55 75c-13 0-22-11-22-24s10-21 22-21\" />\n                \u003cpath class=\"tip\" d=\"M69 30 52 19v22z\" />\n            \u003c/svg>\n        \u003c/button>\n    \u003c/div>\n    \u003cdialog id=\"menu\" aria-label=\"Settings\" style=\"width:min(220px,92vw)\">\n        \u003ch2>Settings\u003c/h2>\n        \u003cdiv style=\"display:grid;gap:8px;margin-top:12px\">\n            \u003cbutton id=\"mode\">Mode: Zen\u003c/button>\n            \u003cbutton id=\"fall\" aria-pressed=\"true\">Gravity: on\u003c/button>\n            \u003cbutton id=\"scale\" aria-pressed=\"true\">Speed up: on\u003c/button>\n            \u003cbutton id=\"settings\">Keybinds\u003c/button>\n            \u003clabel>Colors\n                \u003cselect id=\"colors\">\n                    \u003coption>3\u003c/option>\n                    \u003coption selected>4\u003c/option>\n                    \u003coption>5\u003c/option>\n                \u003c/select>\n            \u003c/label>\n            \u003cbutton id=\"menuClose\">Done\u003c/button>\n        \u003c/div>\n    \u003c/dialog>\n    \u003cdialog id=\"dlg\" aria-label=\"Keybinds\">\n        \u003ch2>Keybinds\u003c/h2>\n        \u003cdiv id=\"binds\">\u003c/div>\n        \u003cp id=\"hint\" aria-live=\"polite\">\u003c/p>\n        \u003cbutton id=\"defaults\">Reset to defaults\u003c/button>\n        \u003cbutton id=\"done\">Done\u003c/button>\n    \u003c/dialog>\n    \u003cdialog id=\"modes\" aria-label=\"Modes\">\n        \u003ch2>Modes\u003c/h2>\n        \u003cdiv style=\"display:grid;gap:8px;margin-top:12px\">\n            \u003cbutton data-mode=\"zen\">Zen\u003c/button>\n            \u003cbutton data-mode=\"survival\">Survival\u003c/button>\n            \u003cbutton data-mode=\"\">Cancel\u003c/button>\n        \u003c/div>\n    \u003c/dialog>\n    \u003cscript>\n        const $=id=>document.getElementById(id),cv=$('board'),g=cv.getContext('2d'),nx=$('next').getContext('2d');\n        const W=6,S=40,COL=['#ff5470','#3ddc84','#4aa8ff','#ffd23f','#b56bff','#9a9aa8']; // last one is gray garbage\n        let dropPts=0;\n        // Height grows with the stack; the bottom 12 rows are visible\n        let H=14;\n        const hid=()=>H-12;\n        const DIR=[[0,-1],[1,0],[0,1],[-1,0]];\n        const CHAIN=[0,8,16,32,64,96,128,160,192,224,256,288,320,352,384,416,448,480,512];\n        const CBONUS=[0,0,3,6,12,24];\n        let chainSent=0,roll=1,halted=false,clock=0,born=Date.now(),past=[],cur,fallOn=true,grid,p,queue,bag,score,best=0,maxChain,sent,carry,state,timer,made,chain,popping,paused,flip,resets,pendingAC,banner,bannerT=0,nColors;\n        let mode='zen',riseTimer=0,rows=0,riseAt=-1e4,carried=false;\n        // How far (in rows) the drawing still has to rise, with a small overshoot\n        const lift=()=>{const u=Math.min(1,(performance.now()-riseAt)/260)-1;return -2.7*u**3-1.7*u*u};\n        try{if(localStorage.getItem('poshiMode')==='survival')mode='survival'}catch(e){}\n        // Each mode keeps its own best score\n        const bestKey=()=>window.VS?'poshiVsBest':mode==='zen'?'poshiBest':'poshiBestRows';\n        \n        function color(){\n          // First three pairs use at most 3 colors\n          if(made++\u003c6)return Math.random()*3|0;\n          if(!bag.length){for(let i=0;i\u003cnColors*16;i++)bag.push(i%nColors);\n            for(let i=bag.length-1;i;i--){const j=Math.random()*(i+1)|0;[bag[i],bag[j]]=[bag[j],bag[i]]}}\n          return bag.pop();\n        }\n        const pair=()=>[color(),color()];\n        function reset(){\n          nColors=+$('colors').value;\n          halted=false;clock=0;born=Date.now();\n          riseTimer=0;chain=0;rows=0;riseAt=-1e4;\n          $('scoreName').textContent=mode==='zen'?'Score':'Rows';\n          try{best=+localStorage.getItem(bestKey())||0}catch(e){best=0}\n          $('mode').textContent='Mode: '+(mode==='zen'?'Zen':'Survival');\n          H=14;\n          grid=Array.from({length:H},()=>Array(W).fill(null));\n          clearPhysics();beams=[];\n          bag=[];made=0;queue=[pair(),pair()];\n          dropPts=0;past=[];score=maxChain=sent=carry=0;pendingAC=false;paused=false;banner='';bannerT=0;\n          $('pause').textContent='Pause';\n          spawn();\n        }\n        function shiftKeys(n){\n          springs=new Map([...springs].map(([k,q])=>[k+n,q]).filter(([k])=>k>=0));\n          pending=pending.map(h=>({...h,k:h.k+n})).filter(h=>h.k>=0);\n        }\n        // Add an empty row above everything, so nothing is lost off the top\n        function grow(){\n          grid.unshift(Array(W).fill(null));H++;shiftKeys(W);\n          beams.forEach(q=>{q.start++;q.end++});\n        }\n        function spawn(){\n          // Drop extra rows once they're empty again\n          while(H>14&&grid[0].every(v=>v===null)){grid.shift();H--;shiftKeys(-W)}\n          if(halted){state='done';return} // the match is decided\n          if(grid[hid()][2]!==null){state='over';return}\n          const c=queue.shift();queue.push(pair());\n          // Remember everything as this pair appears, for undo\n          cur=JSON.stringify({grid,queue,bag,made,c,score,maxChain,sent,carry,pendingAC});\n          place(c);\n        }\n        // Blobs still falling: cell index -> rows left to travel and speed\n        let drop=new Map();\n        const off=(x,y)=>drop.get(y*W+x)?.d||0;\n        // Rotation animation: how far the drawing still lags behind the real pair\n        let spin=null;\n        function lag(){\n          if(!spin)return{a:0,x:0,y:0,on:false};\n          const u=Math.min(1,(performance.now()-spin.at)/spin.ms),k=(1+Math.cos(Math.PI*u))/2; // sine in-out\n          return{a:spin.a*k,x:spin.x*k,y:spin.y*k,on:u\u003c1};\n        }\n        function place(c){carried=false;spin=null;drop.clear();p={x:2,y:hid(),d:0,c,v:hid(),touches:0,since:0,grounded:false};state='play';timer=0;flip=false;resets=0;drawNext()}\n        function undo(){\n          if(!past.length)return;\n          cur=past.pop();clearPhysics();beams=[];\n          const s=JSON.parse(cur);\n          ({grid,queue,bag,made,score,maxChain,sent,carry,pendingAC}=s);H=grid.length;\n          popping=null;banner='';bannerT=0;place(s.c);\n        }\n        const free=(x,y)=>x>=0&&x\u003cW&&y\u003cH&&(y\u003c0||grid[y][x]===null);\n        const fits=(x,y,d)=>free(x,y)&&free(x+DIR[d][0],y+DIR[d][1]);\n        function bump(){if(!fits(p.x,p.y+1,p.d))timer=0}\n        // Columns the drawing still trails behind after a sideways move (gone in 50 ms)\n        const slid=()=>p.slide?p.slide.from*Math.max(0,1-(performance.now()-p.slide.at)/50):0;\n        function move(dx){if(fits(p.x+dx,p.y,p.d)){if(spin)spin.sideX=spin.sideY=0; // no more levering once you move\n            p.slide={from:slid()+dx,at:performance.now()};p.x+=dx;flip=false;bump()}}\n        function rotate(t){\n          const d=(p.d+t+4)%4,[dx,dy]=DIR[d],old={x:p.x,y:p.y,d:p.d};\n          if(fits(p.x,p.y,d))p.d=d;\n          else if(fits(p.x-dx,p.y-dy,d)){p.x-=dx;p.y-=dy;p.d=d}\n          else if(flip&&performance.now()-flip\u003c300){\n            const nd=(p.d+2)%4,ny=p.y+(nd===2?-1:1);\n            // Turn around the pivot; shift it only if the other side is blocked\n            if(fits(p.x,p.y,nd))p.d=nd;\n            else if(fits(p.x,ny,nd)){p.d=nd;p.y=ny}\n            flip=false;\n          }else{flip=performance.now();return}\n          flip=false;\n          const drawn=p.v; // row the pivot is drawn on before the turn\n          p.v+=p.y-old.y;\n          if(p.d!==old.d){\n            const l=lag(),quarters=(p.d-old.d+4)%4===2?2:1;\n            // Turning to point down where the pair can't fall: if it's drawn lower than it\n            // can sit (a kick, or partway through a row), the outer blob pushes off the floor\n            const floor=p.d===2&&drawn>p.y+.02&&!fits(p.x,p.y+1,p.d);\n            if(floor)p.v=p.y;\n            spin={a:l.a-t*quarters*Math.PI/2,x:l.x+old.x-p.x,y:l.y+old.y-p.y,at:performance.now(),ms:old.x===p.x&&old.y===p.y&&!floor?130:100,fromY:drawn,\n              wallX:old.x,sideX:Math.sign(old.x-p.x),wallY:old.y,sideY:floor?1:Math.min(0,Math.sign(old.y-p.y))};\n          }\n          bump();\n        }\n        function down(soft){\n          if(fits(p.x,p.y+1,p.d)){p.y++;if(spin)spin.sideY=0;p.fast=!!soft;timer=0;if(soft){score++;dropPts++}return true}\n          return false;\n        }\n        function lock(){\n          past.push(cur);\n          while(Math.min(p.y,p.y+DIR[p.d][1])\u003c0){grow();p.y++}\n          [[p.x,p.y],[p.x+DIR[p.d][0],p.y+DIR[p.d][1]]].forEach(([x,y],i)=>{if(y>=0)grid[y][x]=p.c[i]});\n          const placed=[[p.x,p.y],[p.x+DIR[p.d][0],p.y+DIR[p.d][1]]];\n          const hard=p.hard,power=p.fast?5.5:2.5; // soft drop, or gentle gravity landing\n          p=null;chain=0;gravity();\n          // Halves with nowhere to fall land now (hardDrop handles its own)\n          if(!hard)placed.forEach(([x,y])=>{if(y>=0&&!drop.has(y*W+x))land(x,y,power)});\n          state='fall';timer=0;\n        }\n        function gravity(){\n          drop.clear();pending=[];\n          const moved=new Map();\n          for(let x=0;x\u003cW;x++){\n            let to=H-1;\n            for(let y=H-1;y>=0;y--){\n              const c=grid[y][x];if(c===null)continue;\n              const q=springs.get(y*W+x);if(q)moved.set(to*W+x,q);\n              if(to!==y){grid[to][x]=c;grid[y][x]=null;drop.set(to*W+x,{d:to-y,v:.004})}\n              to--;\n            }\n          }\n          springs=moved;\n        }\n        // Jelly physics: one damped spring per disturbed blob, keyed by cell index.\n        // s > 0 is squashed, s \u003c 0 is stretched. Time is in seconds.\n        const STIFF=200,DAMP=10,STEP=1/120,MAX_SQUASH=.35,MAX_STRETCH=-.25,MAX_KICK=10;\n        let springs=new Map(),pending=[],acc=0;\n        function clearPhysics(){springs.clear();pending=[];acc=0;bits=[]}\n        // Droplets thrown out by popped blobs: canvas pixels, times in seconds\n        let bits=[];\n        function burst(cells){\n          for(const[x,y]of cells){\n            const[a,b]=at(x,y),n=3+(Math.random()\u003c.5),turn=Math.random()*7;\n            for(let i=0;i\u003cn;i++){\n              // Spread evenly around the blob, with some randomness\n              const angle=turn+(i+Math.random()*.6)*2*Math.PI/n,speed=110+Math.random()*130;\n              bits.push({x:a+Math.cos(angle)*8,y:b+Math.sin(angle)*8,vx:Math.cos(angle)*speed,\n                vy:Math.sin(angle)*speed-120,r:4+Math.random()*3,c:grid[y][x],age:0,life:.55+Math.random()*.25});\n            }\n          }\n        }\n        function fly(dt){\n          bits=bits.filter(q=>(q.age+=dt)\u003cq.life);\n          for(const q of bits){q.vy+=1100*dt;q.x+=q.vx*dt;q.y+=q.vy*dt}\n        }\n        function drawBits(){\n          for(const q of bits){\n            const t=q.age/q.life;\n            g.globalAlpha=1-t*t;blob(g,q.x,q.y,q.c,q.r*(1-t*.5));\n          }\n          g.globalAlpha=1;\n        }\n        function spring(k){\n          let q=springs.get(k);\n          if(!q)springs.set(k,q={s:0,v:0,stiff:STIFF,damp:DAMP});\n          return q;\n        }\n        // Hits in the same direction don't add up, so two halves landing together stay stable\n        function kick(k,power){\n          const q=spring(k);\n          q.v=Math.min(MAX_KICK,q.v>0?Math.max(q.v,power):q.v+power);\n        }\n        // Send an impact from a landed blob through the blobs it touches, weakening at each step\n        function land(x,y,power){\n          if(y\u003c0||grid[y][x]===null)return;\n          const best=new Map([[y*W+x,{power,hop:0}]]),todo=[[x,y]];\n          // A blob landing on the bare floor keeps the impact to itself\n          const supported=y\u003cH-1&&grid[y+1][x]!==null;\n          for(let i=0;supported&&i\u003ctodo.length;i++){\n            const[a,b]=todo[i],from=best.get(b*W+a);\n            for(const[dx,dy]of DIR){\n              const nx=a+dx,ny=b+dy,k=ny*W+nx;\n              if(nx\u003c0||nx>=W||ny\u003c0||ny>=H||grid[ny][nx]===null||drop.has(k))continue;\n              const pass=dy>0?.7:dy\u003c0?.3:grid[ny][nx]===grid[b][a]?.55:.4;\n              const next=from.power*pass;\n              if(next\u003c.7||(best.get(k)?.power||0)>=next)continue;\n              best.set(k,{power:next,hop:from.hop+1});todo.push([nx,ny]);\n            }\n          }\n          for(const[k,h]of best)pending.push({k,power:h.power,wait:h.hop*.03});\n        }\n        // Fixed timestep, so the motion is the same at any frame rate\n        function physics(dt){\n          fly(dt/1000);\n          acc+=dt/1000;\n          for(;acc>=STEP;acc-=STEP){\n            pending=pending.filter(h=>{if((h.wait-=STEP)>0)return true;kick(h.k,h.power);return false});\n            for(const[k,q]of springs){\n              q.v+=(-q.stiff*q.s-q.damp*q.v)*STEP;\n              q.s+=q.v*STEP;\n              if(q.s>MAX_SQUASH){q.s=MAX_SQUASH;q.v=Math.min(0,q.v)}\n              if(q.s\u003cMAX_STRETCH){q.s=MAX_STRETCH;q.v=Math.max(0,q.v)}\n              if(Math.abs(q.s)\u003c.002&&Math.abs(q.v)\u003c.03)springs.delete(k);\n            }\n          }\n        }\n        // Falling blobs stretch a little with speed (rows per ms)\n        const stretch=f=>f?-Math.min(.12,f.v*2.5):0;\n        function squash(x,y){\n          const k=y*W+x;\n          return Math.max(MAX_STRETCH,Math.min(MAX_SQUASH,(springs.get(k)?.s||0)+stretch(drop.get(k))));\n        }\n        // How far a blob rides down (or up) because of the blobs it rests on\n        function sink(x,y){\n          let t=0;\n          for(let i=y+1;i\u003cH&&grid[i][x]!==null;i++)t+=squash(x,i)*S;\n          return Math.max(-S/2,Math.min(S,t))*Math.max(0,1-off(x,y));\n        }\n        // Light streaks left behind by a hard drop\n        let beams=[];\n        function hardDrop(){\n          const from=p.v;while(down(true));p.fast=p.hard=true;\n          // Work out where each half will end up, lower half first\n          const used={},fall=[[p.x,p.y,p.c[0]],[p.x+DIR[p.d][0],p.y+DIR[p.d][1],p.c[1]]]\n            .sort((a,b)=>b[1]-a[1]).map(([x,cy,c])=>{\n              let y=H-1;while(y>=0&&grid[y][x]!==null)y--;\n              y-=used[x]||0;used[x]=(used[x]||0)+1;\n              return{x,y,c,start:from+cy-p.y}; // row it started falling from\n            });\n          const now=performance.now();\n          for(const x of new Set(fall.map(f=>f.x))){\n            const col=fall.filter(f=>f.x===x); // lowest first\n            beams.push({x,low:col[0].c,high:col[col.length-1].c,end:col[0].y,start:Math.min(...col.map(f=>f.start)),at:now});\n          }\n          const before=H;\n          lock();\n          for(const f of fall)f.y+=H-before; // in case the board grew\n          // Both halves arrive at once; a longer fall hits harder\n          for(const f of fall)drop.delete(f.y*W+f.x);\n          for(const f of fall)land(f.x,f.y,Math.min(MAX_KICK,8+Math.max(0,f.y-f.start)*.2));\n        }\n        function drawBeams(){\n          const now=performance.now();\n          beams=beams.filter(q=>now-q.at\u003c180);\n          for(const q of beams){\n            const x=q.x*S,h=at(q.x,q.end)[1],top=at(q.x,q.start)[1];\n            if(h\u003c=top)continue;\n            const end=h+S/2,len=end-top; // run to the foot of the blob, fading out\n            const grad=g.createLinearGradient(0,top,0,end);\n            grad.addColorStop(0,COL[q.high]+'00');grad.addColorStop(.3,COL[q.high]+'99');grad.addColorStop(.65,COL[q.low]+'dd');grad.addColorStop(1,COL[q.low]+'00');\n            g.save();g.globalAlpha=1-(now-q.at)/180;\n            g.fillStyle=grad;g.fillRect(x+3,top,S-6,len);\n            // Bright edges and a white core\n            g.fillRect(x+3,top,3,len);g.fillRect(x+S-6,top,3,len);\n            const core=g.createLinearGradient(0,top,0,end);\n            core.addColorStop(0,'#ffffff00');core.addColorStop(.35,'#ffffff66');core.addColorStop(.65,'#ffffff66');core.addColorStop(1,'#ffffff00');\n            g.fillStyle=core;g.fillRect(x+S/2-4,top+len*.1,8,len*.9);\n            g.restore();\n          }\n        }\n        function animate(dt){\n          const arrived=[];\n          for(const[k,f]of drop){\n            f.v+=.0001*dt;f.d-=f.v*dt;\n            if(f.d\u003c=0){drop.delete(k);arrived.push([k,f])}\n          }\n          for(const[k,f]of arrived){\n            spring(k).s+=stretch(f); // carry the falling shape over, so nothing snaps\n            land(k%W,Math.floor(k/W),Math.min(9,2+f.v*150));\n          }\n        }\n        function groups(){\n          const seen=new Set(),out=[];\n          for(let y=0;y\u003cH;y++)for(let x=0;x\u003cW;x++){\n            const c=grid[y][x];\n            if(c===null||c===5||seen.has(y*W+x))continue;\n            const cells=[[x,y]];seen.add(y*W+x);\n            for(let i=0;i\u003ccells.length;i++)for(const[dx,dy]of DIR){\n              const a=cells[i][0]+dx,b=cells[i][1]+dy;\n              if(a>=0&&a\u003cW&&b>=0&&b\u003cH&&!seen.has(b*W+a)&&grid[b][a]===c){seen.add(b*W+a);cells.push([a,b])}\n            }\n            if(cells.length>=4)out.push({c,cells});\n          }\n          return out;\n        }\n        function resolve(){\n          const gs=groups();\n          if(!gs.length){\n            if(chain&&grid.every(r=>r.every(v=>v===null))){pendingAC=true;score+=2100;say('All Clear')}\n            if(window.vsTurnEnd?.())return;\n            spawn();return;\n          }\n          chain++;maxChain=Math.max(maxChain,chain);\n          const cells=gs.flatMap(q=>q.cells);\n          const gb=gs.reduce((s,q)=>{const n=q.cells.length;return s+(n===4?0:n>10?10:n-3)},0);\n          const mult=Math.min(999,Math.max(1,CHAIN[Math.min(chain,19)-1]+CBONUS[new Set(gs.map(q=>q.c)).size]+gb));\n          const pts=10*cells.length*mult;\n          score+=pts;\n          // 350 points per garbage blob; an earlier all clear adds 18\n          const cost=window.vsCost?.()||350;\n          carry+=pts+(window.VS?dropPts:0);dropPts=0;let n=Math.floor(carry/cost);carry%=cost;\n          if(!n){n=1;carry=0} // every chain step sends at least 1\n          if(pendingAC){n+=18;pendingAC=false}\n          // A bot can send at most 6 per difficulty level in one whole chain.\n          // The average ceiling rises evenly from 60% of that (Novice) to 100% (Grandmaster)\n          if(chain===1){chainSent=0;roll=1-Math.random()*.8*(7-(window.VS?.level??7))/6}\n          if(window.VS?.ai){n=Math.min(n,Math.round(6*(window.VS.level??7)*roll)-chainSent);n=Math.max(0,n);chainSent+=n}\n          sent+=n;\n          say(chain+' chain!');\n          // Gray blobs clear when something pops right next to them\n          const gray=new Map();\n          for(const[x,y]of cells)for(const[dx,dy]of DIR)if(grid[y+dy]?.[x+dx]===5)gray.set((y+dy)*W+x+dx,[x+dx,y+dy]);\n          popping=[...cells,...gray.values()];state='pop';timer=0;\n        }\n        function say(t){banner=t;bannerT=900}\n        // Speeds up every 30 s, so both sides of a match stay in step\n        const fallSpeed=()=>scaleOn?Math.max(120,800-Math.floor((window.VS?Date.now()-born:clock)/30000)*60):800; // ms per row\n        // p.v is the drawn row. It catches up at soft drop speed (40 ms per row), never jumping down\n        function follow(dt){\n          const to=p.y+(fallOn&&fits(p.x,p.y+1,p.d)?Math.min(1,timer/fallSpeed()):0);\n          p.v=Math.min(to,p.v+dt/40);\n        }\n        function update(dt){\n          bannerT-=dt;\n          if(state==='play'){\n            // Lock after 10 floor touches, or 15 s after the first one\n            const grounded=!fits(p.x,p.y+1,p.d);\n            if(grounded&&!p.grounded)p.touches++;\n            p.grounded=grounded;\n            if(p.touches)p.since+=dt;\n            if(p.touches>=10||p.since>=15000){while(down(false));lock();return}\n            if(!fallOn)return;\n            timer+=dt;\n            if(fits(p.x,p.y+1,p.d)){if(timer>=fallSpeed())down()}\n            else if(timer>=500)lock();\n          }else if(state==='fall'){\n            animate(dt);\n            // Short rest after the last blob lands\n            if(!drop.size&&(timer+=dt)>=120){timer=0;resolve()}\n          }else if(state==='pop'){\n            if((timer+=dt)>=450){burst(popping);popping.forEach(([x,y])=>{grid[y][x]=null;springs.delete(y*W+x)});gravity();state='fall';timer=0}\n          }\n        }\n        // Survival: push a random row up from the bottom\n        function rise(){\n          if(grid[0].some(v=>v!==null)){grow();p.y++;p.v++;spin=null}\n          grid.shift();rows++;riseAt=performance.now();\n          const row=Array(W).fill(null);grid.push(row);\n          // A new row never makes a group of four by itself\n          for(let x=0;x\u003cW;x++){\n            const colors=[...Array(nColors).keys()].sort(()=>Math.random()-.5);\n            for(const c of colors){row[x]=c;if(!groups().length)break}\n          }\n          // Wobble and pending impacts move up with their blobs\n          springs=new Map([...springs].filter(([k])=>k>=W).map(([k,q])=>[k-W,q]));\n          pending=pending.filter(h=>h.k>=W).map(h=>({...h,k:h.k-W}));\n          // The new blobs wobble as they arrive\n          for(let x=0;x\u003cW;x++)spring((H-1)*W+x).v=4;\n          // Push the falling pair up if the stack reached it\n          carried=!fits(p.x,p.y,p.d);\n          if(!fits(p.x,p.y,p.d)){p.y--;p.v=Math.min(p.v,p.y);spin=null}\n          if(!fits(p.x,p.y+1,p.d)&&!p.grounded)timer=0;\n          // A pair pushed completely off the top locks there; only spawn() ends the game\n          if(Math.max(p.y,p.y+DIR[p.d][1])\u003chid())lock();\n        }\n        function survive(dt){\n          // The clock stops while a chain is popping and settling\n          if(state==='over'||state==='pop'||(state==='fall'&&chain))return;\n          riseTimer=Math.min(1000,riseTimer+dt);\n          if(riseTimer>=1000&&state==='play'){riseTimer=0;rise()}\n        }\n        function blob(c,x,y,col,r){\n          c.fillStyle=COL[col];c.beginPath();c.arc(x,y,r,0,7);c.fill();\n        }\n        const at=(x,y)=>[x*S+S/2,(y-hid())*S+S/2];\n        // Gooey neck that leaves each circle on a tangent, so the join has no corner\n        // Each end follows the squash of the blob it is attached to\n        function bridge(a,b,vertical,q1,q2,dy){\n          const u=10,v=17.32,hu=9.5,hv=5.5,pt=(i,j)=>{\n            const x=vertical?a+j:a+i,y=vertical?b+i:b+j,far=i>S/2,q=far?q2:q1;\n            const cx=far&&!vertical?a+S:a,foot=(far&&vertical?b+S:b)+S/2;\n            return[cx+(x-cx)/(1-q),foot+(y-foot)*(1-q)+(far?dy:0)];\n          };\n          g.beginPath();\n          g.moveTo(...pt(u,-v));\n          g.bezierCurveTo(...pt(u+hu,hv-v),...pt(S-u-hu,hv-v),...pt(S-u,-v));\n          g.lineTo(...pt(S-u,v));\n          g.bezierCurveTo(...pt(S-u-hu,v-hv),...pt(u+hu,v-hv),...pt(u,v));\n          g.fill();\n        }\n        function draw(){\n          g.clearRect(0,0,240,480);\n          // Faint ring marks the spawn cell\n          g.strokeStyle='#ffffff55';g.lineWidth=2;g.beginPath();g.arc(100,20,12,0,7);g.stroke();\n          drawBeams();\n          g.save();g.translate(0,lift()*S);\n          for(let y=hid();y\u003cH;y++)for(let x=0;x\u003cW;x++){\n            const c=grid[y][x];if(c===null)continue;\n            const hit=state==='pop'&&popping.some(q=>q[0]===x&&q[1]===y);\n            if(hit&&(timer/75|0)%2)continue;\n            const d=off(x,y),[a,top]=at(x,y),low=sink(x,y),b=top-d*S+low;\n            g.fillStyle=COL[c];\n            const q=squash(x,y);\n            if(c!==5&&x\u003cW-1&&grid[y][x+1]===c&&off(x+1,y)===d)bridge(a,b,false,q,squash(x+1,y),sink(x+1,y)-low);\n            if(c!==5&&y\u003cH-1&&grid[y+1][x]===c&&off(x,y+1)===d)bridge(a,b,true,q,squash(x,y+1),sink(x,y+1)-low);\n            // Squash and stretch about the bottom of the blob\n            g.save();g.translate(a,b+S/2);g.scale(1/(1-q),1-q);g.translate(-a,-b-S/2);\n            blob(g,a,b,c,S/2);\n            g.restore();\n          }\n          g.restore();\n          if(p){\n            const cells=[[p.x,p.y],[p.x+DIR[p.d][0],p.y+DIR[p.d][1]]];\n            // Ghost: each half falls on its own\n            const used={};\n            cells.map((q,i)=>[...q,p.c[i]]).sort((a,b)=>b[1]-a[1]).forEach(([x,,c])=>{\n              let y=H-1;while(y>=0&&grid[y][x]!==null)y--;\n              y-=used[x]||0;used[x]=(used[x]||0)+1;\n              const[a,b]=at(x,y);g.fillStyle=COL[c];g.beginPath();g.arc(a,b,7,0,7);g.fill();\n            });\n            const l=lag(),angle=(p.d-1)*Math.PI/2+l.a,cos=Math.cos(angle),sin=Math.sin(angle);\n            let x=p.x+l.x-slid(),y=p.v+l.y;\n            if(l.on){\n              // Kicked: the outer blob stays pressed on the surface and levers the pivot away,\n              // so pivot = surface - how far the outer blob reaches toward it at this angle\n              if(spin.sideX)x=spin.wallX-spin.sideX*Math.max(0,spin.sideX*cos);\n              // Floor: the wall formula turned 90 degrees. From a full row down this is\n              // surface - max(0,sin); mid-row, the shorter push is spread over the same curve\n              if(spin.sideY>0)y=p.y+Math.min(1,spin.fromY-p.y)*(1-Math.max(0,sin));\n              if(spin.sideY\u003c0)y=p.v-p.y+spin.wallY+Math.max(0,-sin);\n            }\n        // Neither half may be drawn below the floor or stack of the column it is over\n            for(const[dx,dy]of[[0,0],[cos,sin]]){\n              const col=Math.round(x+dx);let row=p.y;\n              if(!free(col,row))continue;\n              while(free(col,row+1))row++;\n              y=Math.min(y,row-dy);\n            }\n            const[a,top]=at(x,y),b=top+(carried?lift()*S:0);\n            blob(g,a,b,p.c[0],S/2);\n            blob(g,a+cos*S,b+sin*S,p.c[1],S/2);\n          }\n          drawBits();\n          const msg=state==='over'?'Game Over':paused?'Paused':bannerT>0?banner:'';\n          if(msg){\n            g.font='800 32px system-ui';g.textAlign='center';g.lineWidth=6;g.strokeStyle='#1d1b4b';g.fillStyle='#fff';\n            g.strokeText(msg,120,200);g.fillText(msg,120,200);\n          }\n          const progress=mode==='zen'?score:rows;\n          if(progress>best){best=progress;try{localStorage.setItem(bestKey(),best)}catch(e){}}\n          $('score').textContent=progress;$('best').textContent=best;$('chain').textContent=maxChain;$('garbage').textContent=sent;\n          // Zen shows Undo after a game over, even on desktop\n          $('undo').style.display=mode==='survival'?'none':state==='over'?'block':'';\n        }\n        function drawNext(){\n          nx.clearRect(0,0,96,140);\n          queue.forEach((c,i)=>{const x=i?60:25,y=i?91:25,r=i?13:17;\n            // Each pair gets its own black box; the two share an edge\n            nx.fillStyle='#000';nx.beginPath();nx.roundRect(x-r-8,y-r-8,2*r+16,4*r+16,12);nx.fill();\n            blob(nx,x,y,c[1],r);blob(nx,x,y+r*2,c[0],r)});\n        }\n        function togglePause(){if(state==='over')return;paused=!paused;$('pause').textContent=paused?'Resume':'Pause'}\n        function act(a){\n          // In a versus match the restart key means rematch\n          if(a==='restart'&&window.VS)return parent.postMessage({restart:true},'*');\n          if(a==='restart'&&window.vsOpen)return window.rematch();\n          if(halted||window.vsOpen||(window.VS&&['pause','restart','undo'].includes(a)))return;\n          if(a==='pause')return togglePause();\n          if(a==='restart')return reset();\n          if(paused)return;\n          if(a==='undo'){if(mode==='zen')undo();return}\n          if(state!=='play')return;\n          if(a==='left')move(-1);\n          else if(a==='right')move(1);\n          // Soft dropping onto the floor or stack locks at once; gravity keeps its lock delay\n          else if(a==='soft'){down(true);if(!fits(p.x,p.y+1,p.d)){p.fast=true;lock()}}\n          else if(a==='cw')rotate(1);\n          else if(a==='ccw')rotate(-1);\n          else if(a==='hard'){hardDrop()}\n        }\n        // Own key repeat so movement feels the same on every device\n        const held={};\n        function press(k){\n          release(k);act(k);\n          // DAS 200 ms, ARR 33 ms per column\n          const F=1000/60,rep={left:[200,33],right:[200,33],soft:[40,40]}[k];\n          if(rep)held[k]=setTimeout(function f(){act(k);held[k]=setTimeout(f,rep[1])},rep[0]);\n        }\n        function release(k){clearTimeout(held[k])}\n        const norm=e=>e.key.length===1?e.key.toLowerCase():e.key;\n        const NAMES={left:'Move left',right:'Move right',soft:'Soft drop',hard:'Hard drop',cw:'Rotate right',ccw:'Rotate left',undo:'Undo',pause:'Pause',restart:'New game'};\n        const DEFAULTS={left:['ArrowLeft'],right:['ArrowRight'],soft:['ArrowDown'],hard:[' '],cw:['x','ArrowUp'],ccw:['c'],undo:['z'],pause:['p'],restart:['r']};\n        const copy=()=>JSON.parse(JSON.stringify(DEFAULTS));\n        let binds=copy(),listening=null,wasPaused=false;\n        try{const s=JSON.parse(localStorage.getItem('poshiBinds'));for(const a in NAMES)if(Array.isArray(s?.[a]))binds[a]=s[a];\n          // Keys saved before undo existed: Z now belongs to undo\n          if(s&&!s.undo){for(const a in binds)if(a!=='undo')binds[a]=binds[a].filter(v=>v!=='z');if(!binds.ccw.length&&!Object.values(binds).flat().includes('c'))binds.ccw=['c']}\n        }catch(e){}\n        const actionFor=k=>Object.keys(binds).find(a=>binds[a].includes(k));\n        const label=k=>k===' '?'Space':k.length===1?k.toUpperCase():k.replace(/^Arrow(.*)/,'$1 arrow');\n        function showBinds(){\n          $('binds').replaceChildren(...Object.keys(NAMES).flatMap(a=>{\n            const n=document.createElement('span'),b=document.createElement('button');\n            n.textContent=NAMES[a];\n            b.textContent=listening===a?'Press a key…':binds[a].map(label).join(' / ')||'Not set';\n            b.onclick=()=>{listening=a;$('hint').textContent='Press the new key, or Esc to cancel.';b.blur();showBinds()};\n            return[n,b];\n          }));\n        }\n        function saveBinds(){try{localStorage.setItem('poshiBinds',JSON.stringify(binds))}catch(e){}}\n        addEventListener('keydown',e=>{\n          const k=norm(e);\n          if($('modes').open)return;\n          if($('dlg').open){\n            if(!listening)return;\n            e.preventDefault();\n            if(k!=='Escape'&&k!=='Tab'){\n              // A key can only do one thing, so take it from any other action\n              for(const a in binds)binds[a]=binds[a].filter(v=>v!==k);\n              binds[listening]=[k];saveBinds();\n            }\n            listening=null;$('hint').textContent='';showBinds();return;\n          }\n          if($('menu').open)return;\n          const a=actionFor(k);\n          if(!a||e.ctrlKey||e.metaKey||e.altKey)return;\n          e.preventDefault();if(!e.repeat)press(a);\n        });\n        addEventListener('keyup',e=>release(actionFor(norm(e))));\n        $('settings').onclick=e=>{\n          e.target.blur();Object.keys(held).forEach(release);\n          wasPaused=paused;if(!paused)togglePause();\n          listening=null;$('hint').textContent='';showBinds();$('dlg').showModal();\n        };\n        $('defaults').onclick=()=>{binds=copy();listening=null;$('hint').textContent='';saveBinds();showBinds()};\n        $('done').onclick=()=>$('dlg').close();\n        $('dlg').onclose=()=>{listening=null;if(!wasPaused&&paused)togglePause();document.activeElement.blur()};\n        let menuPaused=false;\n        $('menuOpen').onclick=e=>{\n          e.target.blur();Object.keys(held).forEach(release);\n          menuPaused=paused;if(!paused)togglePause();\n          $('menu').showModal();\n        };\n        $('menuClose').onclick=()=>$('menu').close();\n        $('menu').onclose=()=>{if(!menuPaused&&paused)togglePause();document.activeElement.blur()};\n        let pausedBefore=false;\n        $('mode').onclick=e=>{\n          e.target.blur();Object.keys(held).forEach(release);\n          pausedBefore=paused;if(!paused)togglePause();\n          $('modes').showModal();\n        };\n        document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>{\n          const next=b.dataset.mode;\n          $('modes').close();\n          if(!next)return;\n          $('menu').close();\n          if(next===mode)return;\n          mode=next;pausedBefore=false;\n          try{localStorage.setItem('poshiMode',mode)}catch(e){}\n          reset();\n        });\n        $('modes').onclose=()=>{if(!pausedBefore&&paused)togglePause();document.activeElement.blur()};\n        addEventListener('blur',()=>Object.keys(held).forEach(release));\n        document.querySelectorAll('#pad button').forEach(b=>{\n          const k=b.dataset.a;\n          b.onpointerdown=e=>{e.preventDefault();press(k)};\n          b.onpointerup=b.onpointerleave=b.onpointercancel=()=>release(k);\n        });\n        function showFall(){$('fall').textContent='Gravity: '+(fallOn?'on':'off');$('fall').setAttribute('aria-pressed',fallOn)}\n        try{fallOn=localStorage.getItem('poshiFall')!=='off'}catch(e){}\n        showFall();\n        $('fall').onclick=e=>{fallOn=!fallOn;timer=0;showFall();try{localStorage.setItem('poshiFall',fallOn?'on':'off')}catch(x){}e.target.blur()};\n        // Optional speed-up as more pairs appear\n        let scaleOn=true;\n        try{scaleOn=localStorage.getItem('poshiScale')!=='off'}catch(e){}\n        function showScale(){$('scale').textContent='Speed up: '+(scaleOn?'on':'off');$('scale').setAttribute('aria-pressed',scaleOn)}\n        showScale();\n        $('scale').onclick=e=>{scaleOn=!scaleOn;showScale();try{localStorage.setItem('poshiScale',scaleOn?'on':'off')}catch(x){}e.target.blur()};\n        $('pause').onclick=e=>{togglePause();e.target.blur()};\n        $('undo').onclick=e=>{act('undo');e.target.blur()};\n        $('restart').onclick=e=>{reset();e.target.blur()};\n        $('colors').onchange=e=>{reset();$('menu').close();e.target.blur()};\n        document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused)togglePause()});\n        let last=0;\n        function loop(t){\n          const dt=Math.min(50,t-last);last=t;\n          if(!paused&&state!=='over'){clock+=dt;update(dt);if(mode==='survival')survive(dt);if(state==='play')follow(dt)}\n          if(!paused)physics(dt);\n          draw();requestAnimationFrame(loop);\n        }\n        reset();requestAnimationFrame(loop);\n    \u003c/script>\n\u003cscript>\nconst think=(()=>{\nconst DX=[0,1,0,-1],CH=[0,8,16,32,64,96,128,160,192,224,256,288,320,352,384,416,448,480,512],CB=[0,0,3,6,12,24];\nconst MOVES=[];for(let x=0;x\u003c6;x++)for(let d=0;d\u003c4;d++)if(x+DX[d]>=0&&x+DX[d]\u003c6)MOVES.push([x,d]);\nconst copy=c=>c.map(a=>a.slice());\nconst seen=new Int32Array(1024);let stamp=0;\nfunction fire(c){\n  let chain=0,score=0,cleared=0;\n  for(;;){\n    const kill=[],cols=new Set();let gb=0;stamp++;\n    for(let x=0;x\u003c6;x++)for(let y=0;y\u003cc[x].length;y++){\n      if(seen[x+y*6]===stamp)continue;\n      const v=c[x][y];if(v===5)continue;const q=[x+y*6];seen[q[0]]=stamp;\n      for(let i=0;i\u003cq.length;i++){const a=q[i]%6,b=q[i]/6|0;\n        for(const[u,w]of[[a-1,b],[a+1,b],[a,b-1],[a,b+1]])\n          if(u>=0&&u\u003c6&&c[u][w]===v&&seen[u+w*6]!==stamp){seen[u+w*6]=stamp;q.push(u+w*6)}}\n      if(q.length>=4){for(const k of q)kill[k]=true;cols.add(v);gb+=q.length===4?0:q.length>10?10:q.length-3}\n    }\n    const n=kill.filter(Boolean).length;\n    if(!n)return{chain,score,cleared};\n    for(let k=0,len=kill.length;k\u003clen;k++)if(kill[k]){const a=k%6,b=k/6|0;\n      for(const[u,w]of[[a-1,b],[a+1,b],[a,b-1],[a,b+1]])if(u>=0&&u\u003c6&&c[u][w]===5)kill[u+w*6]=true}\n    chain++;cleared+=n;\n    score+=10*n*Math.min(999,Math.max(1,CH[Math.min(chain,19)-1]+CB[cols.size]+gb));\n    for(let x=0;x\u003c6;x++)c[x]=c[x].filter((v,y)=>!kill[x+y*6]);\n  }\n}\nfunction place(c,pair,[x,d]){\n  const x2=x+DX[d];\n  for(let i=Math.min(2,x,x2);i\u003c=Math.max(2,x,x2);i++)if(c[i].length>11)return null;\n  const n=copy(c);\n  if(d===2){n[x].push(pair[1],pair[0])}else{n[x].push(pair[0]);n[x2].push(pair[1])}\n  return n;\n}\n// Longest chain that one or two more blobs could set off\nfunction potential(c){\n  let best=0;\n  for(let x=0;x\u003c6;x++){\n    const h=c[x].length;if(h>11)continue;\n    const near=new Set([c[x][h-1],c[x-1]?.[h],c[x+1]?.[h]]);near.delete(undefined);near.delete(5);\n    for(const v of near){const n=copy(c);n[x].push(v,v);const r=fire(n);\n      if(r.chain)best=Math.max(best,r.chain*r.chain*100+r.score/20)}\n  }\n  return best;\n}\nfunction value(c,surv,limit,shape){\n  let conn=0,total=0,high=0;\n  for(let x=0;x\u003c6;x++){const h=c[x].length;total+=h;high+=Math.max(0,h-(surv?7:9))**2;\n    for(let y=0;y\u003ch;y++){if(c[x][y]===5)continue;if(c[x][y]===c[x][y-1])conn++;if(x\u003c5&&c[x][y]===c[x+1][y])conn++}}\n  let uneven=0;for(let x=0;x\u003c6;x++)uneven+=Math.abs(c[x].length-total/6-(shape?[2,0,-2,-2,0,2][x]:0)); // solo: build a U\n  const base=conn*10-high*50-uneven*6-c[2].length*(surv?30:8);\n  // Keep headroom in the spawn column\n  return base-(surv?total*60:0)-Math.max(0,c[2].length-limit)**2*600;\n}\nfunction think({cols,pairs,colors,mode,light,foe,incoming=0,lv={}}){\n  // Difficulty limits; no lv means full strength\n  const{cap=19,depth:deep=5,wide=36,keep=18,noise=0,aim}=lv;\n  if(!lv.sees)foe=lv.delay?0:foe;\n  if(lv.ignores)incoming=0;\n  if(Math.random()\u003cnoise){ // a careless move\n    const ok=MOVES.filter(m=>{const c=place(cols,pairs[0],m);return c&&fire(c).chain\u003c=cap&&c[2].length\u003c12});\n    if(ok.length)return ok[Math.random()*ok.length|0];\n  }\n  const survival=mode==='survival';\n  const total=cols.reduce((s,a)=>s+a.length,0);\n  const danger=Math.max(cols[1].length,cols[2].length,cols[3].length)>=10||total>=54;\n  const urgent=incoming>=6,attack=(foe||0)>=8;\n  const vsTarget=urgent||attack?2:(foe||0)\u003c=5&&total\u003c48?8:5;\n  const surv=survival||danger,target=light?Math.min(cap,aim&&!urgent&&!attack&&total\u003c48?aim:vsTarget,aim||99):colors===3?11:colors===4?9:7;\n  // Leave more room when garbage is waiting\n  const limit=(survival?8:9)-Math.min(3,Math.ceil(incoming/6));\n  const sum=new Map(),until=Date.now()+(light?40:survival?90:350);\n  for(let s=0;s\u003c3&&(!s||Date.now()\u003cuntil);s++){\n    const seq=[...pairs];while(seq.length\u003cdeep)seq.push([Math.random()*colors|0,Math.random()*colors|0]);\n    seq.length=deep;\n    let beam=[{c:cols,acc:0,first:null}];const best=new Map();\n    seq.forEach((pair,depth)=>{\n      const next=[];\n      for(const node of beam)for(const m of MOVES){\n        const c=place(node.c,pair,m);if(!c)continue;\n        const r=fire(c);if(c[2].length>11||r.chain>cap)continue;\n        let gain=0;\n        if(r.chain)gain=surv?r.cleared*80+r.chain*r.chain*100:r.chain>=target?r.score/2:-300-r.cleared*20;\n        if(r.chain&&light){const sends=Math.max(r.chain,r.score/350);\n          gain+=Math.min(sends,incoming)*60*Math.max(0,1-depth*.3)+(attack?sends*30:0)}\n        const acc=node.acc+gain*(1-depth*.05),first=node.first??m;\n        next.push({c,acc,first,v:acc+value(c,surv,limit,!light)});\n      }\n      next.sort((a,b)=>b.v-a.v);\n      beam=next.slice(0,survival||light?wide:130);\n      for(const n of beam)n.v+=Math.min(potential(n.c),cap*cap*100+500)*(surv?.15:1);\n      beam.sort((a,b)=>b.v-a.v);beam=beam.slice(0,survival||light?keep:70);\n      // Remember how far each opening move got\n      for(const n of beam){const k=n.first.join(),old=best.get(k);if(!old||depth>old.depth||(depth===old.depth&&n.v>old.v))best.set(k,{depth,v:n.v})}\n    });\n    for(const[k,b]of best)sum.set(k,(sum.get(k)||0)+b.v-(seq.length-1-b.depth)*1e5+1e7);\n  }\n  const top=[...sum].sort((a,b)=>b[1]-a[1])[0];\n  if(top)return top[0].split(',').map(Number);\n  // Nothing is safe: take whatever leaves the spawn column lowest\n  let out=[2,0],low=1e9;\n  for(const m of MOVES){const c=place(cols,pairs[0],m);if(!c)continue;if(fire(c).chain>cap)continue;if(c[2].length\u003clow){low=c[2].length;out=m}}\n  return out;\n}\nreturn think;\n})();\u003c/script>\n\u003cscript>\n(()=>{\n  // delay: ms per input. depth/wide/keep: how far and broadly it searches. noise: careless moves.\n  // aim: chain it settles for. sees: watches your board. cap: longest chain it will fire.\n  const LEVELSET=[\n    {delay:320,depth:1,noise:.35,cap:2,aim:1,ignores:true},\n    {delay:260,depth:1,noise:.2,cap:3,aim:2,ignores:true},\n    {delay:200,depth:2,noise:.1,cap:4,aim:3},\n    {delay:160,depth:3,noise:.04,cap:5,aim:4,sees:true},\n    {delay:130,depth:4,wide:20,keep:8,cap:7,sees:true},\n    {delay:110,depth:5,wide:28,keep:12,cap:10,sees:true},\n  ];\n  let LEVEL=LEVELSET[(window.VS?.level??7)-1];\n  // The match page can switch difficulty mid-game\n  addEventListener('message',e=>{if(e.data.level){VS.level=e.data.level;LEVEL=LEVELSET[e.data.level-1]}});\n  let on=!!window.VS&&VS.ai,fast=false,piece=null,target=null,id=0,seenRows=0,replans=0,steps=0;\n  const button=(text,fn)=>{const b=document.createElement('button');b.textContent=text;$('menuOpen').after(b);b.onclick=()=>{fn(b);b.blur()};return b};\n  function ask(){\n    target=null;seenRows=rows;\n    const cols=Array.from({length:W},(_,x)=>{const a=[];for(let y=H-1;y>=0&&grid[y][x]!==null;y--)a.push(grid[y][x]);return a});\n    const mine=++id,job={cols,pairs:[p.c,...queue],colors:nColors,mode,light:!!window.VS,...window.vsInfo?.(),lv:LEVEL};\n    // Let the new pair be drawn before thinking\n    setTimeout(()=>{if(mine===id)target=think(job)},30);\n  }\n  // Used when the AI can't reach its target: don't drop onto the spawn point\n  function bail(){\n    const height=x=>{let y=0;while(y\u003cH&&grid[y][x]===null)y++;return H-y};\n    const dies=()=>height(2)+[p.x,p.x+DIR[p.d][0]].filter(x=>x===2).length>=12;\n    if(dies())for(const key of height(1)\u003c=height(3)?['left','right','right']:['right','left','left']){\n      act(key);if(!p)return;if(!dies())break;\n    }\n    act('hard');\n  }\n  function step(){\n    if(!on||paused||state!=='play'||!p)return;\n    if(p!==piece){piece=p;replans=steps=0;ask();return}\n    if(!target)return;\n    // A row rose while thinking or moving: look again\n    if(rows!==seenRows&&replans\u003c1){replans++;ask();return}\n    const quick=fast||mode==='survival';\n    for(let i=quick?12:1;i>0&&p===piece;i--){\n      const[x,d]=target;\n      if(++steps>14)bail();\n      else if(p.d!==d)act(d===3?'ccw':'cw');\n      else if(p.x!==x){const was=p.x;act(x\u003cp.x?'left':'right');if(p&&p.x===was)bail()}\n      else act('hard');\n    }\n  }\n  (function tick(){step();setTimeout(tick,fast||mode==='survival'?16:LEVEL?.delay??90)})();\n})();\n\u003c/script>\n\u003cscript>\nif(window.VS)(()=>{\n  const style=document.createElement('style');\n  style.textContent='main>aside:first-child,#colors,label{display:none!important}'+(VS.ai?'#pad{display:none!important}':'');\n  document.head.append(style);\n  const bar=document.createElement('div');bar.setAttribute('role','status');\n  bar.style.cssText='border:2px solid var(--ink);padding:4px 12px;font-size:16px;white-space:nowrap';\n  document.querySelector('main').before(bar);\n  let blocked=0,blockedUntil=0,shown='';\n  function showIncoming(){\n    const n=Math.floor(incoming/6);\n    const extra=incoming%6;\n    let text=incoming?'\\u26A0 '+n+(n===1?' row':' rows')+(extra?' + '+extra:'')+' incoming':'No garbage incoming';\n    if(Date.now()\u003cblockedUntil)text+=' (blocked '+blocked+')';\n    if(text===shown)return;\n    shown=text;bar.textContent=text;\n    bar.style.background=incoming?'#c4163c':'transparent';bar.style.color=incoming?'#fff':'var(--ink)';\n  }\n  mode='zen';$('colors').value=VS.colors;reset();$('scoreName').textContent='Score';\n  let last=0,incoming=0,held=0,attacking=false,dropped=false,done=false,foe=0,told=-1;\n  window.vsInfo=()=>({foe,incoming});\n  addEventListener('message',e=>{\n    if(e.data.garbage){incoming+=e.data.garbage;held+=e.data.garbage}\n    if(e.data.release)held=0;\n    if('foe' in e.data)foe=e.data.foe;\n    if(e.data.stop){done=true;halted=true;Object.keys(held).forEach(k=>clearTimeout(held[k]))}\n  });\n  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&paused&&!done)togglePause()});\n  // Puyo Puyo Tsu margin time: garbage gets cheaper after 96 seconds\n  const began=Date.now();\n  window.vsCost=()=>{const t=(Date.now()-began)/1000;return 5*(t\u003c96?70:Math.max(1,Math.floor(52/2**Math.min(13,Math.floor((t-96)/16)))))};\n  // End of a turn: release my attack, then drop whatever is queued against me (5 rows at most)\n  window.vsTurnEnd=()=>{\n    if(attacking){attacking=false;parent.postMessage({release:true},'*')}\n    if(dropped){dropped=false;return false}\n    const n=Math.min(30,incoming-held);\n    if(n\u003c=0)return false;\n    incoming-=n;dropped=true;\n    const cols=[...Array(W).keys()].sort(()=>Math.random()-.5);\n    const count=Array(W).fill(Math.floor(n/W));\n    for(let i=0;i\u003cn%W;i++)count[cols[i]]++;\n    const height=x=>{let y=0;while(y\u003cH&&grid[y][x]===null)y++;return H-y};\n    while(count.some((k,x)=>height(x)+k>H))grow();\n    for(let x=0;x\u003cW;x++)for(let i=0,h=height(x);i\u003ccount[x];i++){\n      const y=H-1-h-i,d=y-(hid()-1-i);\n      grid[y][x]=5;if(d>0)drop.set(y*W+x,{d,v:.004});\n    }\n    state='fall';timer=0;return true;\n  };\n  setInterval(()=>{\n    if(done)return;\n    // Tell the other side how tall this stack is around the spawn point\n    if(state==='play'){\n      let high=0;for(let x=1;x\u003c4;x++){let y=0;while(y\u003cH&&grid[y][x]===null)y++;high=Math.max(high,H-y)}\n      if(high!==told){told=high;parent.postMessage({foe:high},'*')}\n    }\n    if(sent>last){\n      let out=sent-last;last=sent;\n      const cancel=Math.min(out,incoming);const rowsBefore=Math.floor(incoming/6);incoming-=cancel;out-=cancel;\n      const saved=rowsBefore-Math.floor(incoming/6);\n      if(saved){blocked=(Date.now()\u003cblockedUntil?blocked:0)+saved;blockedUntil=Date.now()+1500} // your attack blocks theirs first\n      held=Math.min(held,incoming);\n      if(out){attacking=true;parent.postMessage({garbage:out},'*')}\n    }\n    showIncoming();\n    if(state==='over'){done=true;parent.postMessage({over:true},'*')}\n  },16);\n})();\n\u003c/script>\n\u003c/body>\n\n\u003c/html>\n";
+        (()=>{
+          const view=document.createElement('div');
+          view.style.cssText='position:fixed;inset:0;z-index:20;background:var(--bg);display:none;flex-direction:column';
+          view.innerHTML='<div style="display:flex;gap:8px;align-items:center;justify-content:center;padding:6px"><span></span><button>Rematch</button><button>Exit</button></div><div style="flex:1;display:flex;flex-wrap:wrap;min-height:0"></div>';
+          document.body.append(view);
+          const title=view.querySelector('span'),[again,exit]=view.querySelectorAll('button'),arena=view.children[1];
+          let frames=[],names=[],kind,over=false;
+          const LEVELS=['Novice','Apprentice','Intermediate','Advanced','Expert','Master','Grandmaster'];
+          let level=7;
+          const pick=document.createElement('select');
+          pick.setAttribute('aria-label','Difficulty');pick.style.cssText='font:inherit;padding:4px';
+          LEVELS.forEach((name,i)=>pick.add(new Option(name,i+1)));again.before(pick);
+          pick.onchange=()=>{
+            level=+pick.value;names[1]=LEVELS[level-1];
+            const[you,bot]=frames;bot.title=names[1];bot.contentWindow.postMessage({level},'*');
+            if(!over)title.textContent=names.join(' vs ');
+            pick.blur();you.contentWindow.focus();
+          };
+          function start(k){
+            pick.value=level;
+            kind=k;over=false;const colors=$('colors').value;window.vsOpen=true;if(!paused)togglePause();
+            names=k==='pvai'?['You',LEVELS[level-1]]:['Left AI','Right AI'];
+            title.textContent=names.join(' vs ');
+            view.style.display='flex';
+            frames=names.map((n,i)=>{
+              const f=document.createElement('iframe'),ai=n!=='You';
+              f.title=n;f.style.cssText='border:0;min-width:0;min-height:0;height:100%;flex:1 1 340px'+(ai?';pointer-events:none':'');
+              f.srcdoc=CHILD.replace('<head>','<head><script>window.VS={ai:'+ai+',level:'+level+',colors:'+colors+'}<\/script>');
+              if(!ai)f.onload=()=>f.contentWindow.focus();
+              return f;
+            });
+            arena.replaceChildren(...frames);
+          }
+          addEventListener('message',e=>{
+            const i=frames.findIndex(f=>f.contentWindow===e.source);if(i<0)return;
+            if(e.data.restart)return start(kind);
+            if(over)return;
+            const other=frames[1-i].contentWindow;
+            if('foe' in e.data)other.postMessage({foe:e.data.foe},'*');
+            if(e.data.release)other.postMessage({release:true},'*');
+            if(e.data.garbage)other.postMessage({garbage:e.data.garbage},'*');
+            if(e.data.over){over=true;other.postMessage({stop:true},'*');title.textContent=names[1-i]==='You'?'You win!':names[1-i]+' wins!'}
+          });
+          window.rematch=()=>start(kind);
+          again.onclick=()=>{again.blur();start(kind)};
+          exit.onclick=()=>{arena.replaceChildren();frames=[];view.style.display='none';window.vsOpen=false;if(paused)togglePause()};
+          const cancel=document.querySelector('#modes [data-mode=""]');
+          const picker=document.createElement('dialog');picker.style.width='min(220px,92vw)';
+          picker.innerHTML='<h2>Difficulty</h2><div style="display:grid;gap:6px;margin-top:12px"></div>';document.body.append(picker);
+          [...LEVELS,'Cancel'].forEach((name,i)=>{
+            const b=document.createElement('button');b.textContent=name;picker.lastChild.append(b);
+            b.onclick=()=>{picker.close();if(i===LEVELS.length)return;level=i+1;$('modes').close();$('menu').close();setTimeout(()=>start('pvai'),50)};
+          });
+          for(const[k,text]of[['pvai','vs AI']]){
+            const b=document.createElement('button');b.textContent=text;cancel.before(b);
+            b.onclick=()=>picker.showModal();
+          }
+        })();
+        }
     </script>
 </body>
 
