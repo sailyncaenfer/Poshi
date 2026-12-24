@@ -967,8 +967,19 @@
               if(!ai)f.onload=()=>f.contentWindow.focus();
               return f;
             });
-            arena.replaceChildren(...frames);
+            arena.replaceChildren(...frames);layout();
           }
+          // Phones: your board fills the screen, the bot's is a small copy above the left/right buttons
+          function layout(){
+            if(!frames.length)return;
+            const bot=frames[1],mini=kind==='pvai'&&matchMedia('(max-width:700px)').matches;
+            arena.style.position='relative';
+            if(mini){
+              const scale=Math.max(.25,Math.min(.45,(arena.clientHeight-475)/430));
+              bot.style.cssText='position:absolute;left:6px;bottom:96px;width:300px;height:430px;border:3px solid #9a9aa8;transform:scale('+scale+');transform-origin:bottom left;pointer-events:none';
+            }else bot.style.cssText='border:0;min-width:0;min-height:0;height:100%;flex:1 1 340px'+(kind==='pvai'?';pointer-events:none':'');
+          }
+          addEventListener('resize',layout);
           addEventListener('message',e=>{
             const i=frames.findIndex(f=>f.contentWindow===e.source);if(i<0)return;
             if(e.data.restart)return start(kind);
